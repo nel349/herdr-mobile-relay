@@ -154,9 +154,14 @@ func fromRecord(text string, asked *Asked) *Interaction {
 	if chatFocus {
 		focus = Focus{Kind: "chat"}
 	}
+	// Steps are counted as the relay counts them for every agent: each
+	// question, then the review Claude Code draws as its own last tab.
 	position, total := 0, 0
 	if len(asked.Questions) > 1 {
 		position, total = current+1, len(asked.Questions)
+		if _, onScreen := claudePosition(text); onScreen > total {
+			total = onScreen
+		}
 	}
 	submit := "Submit"
 	if position > 0 && position < total {

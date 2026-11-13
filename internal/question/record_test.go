@@ -58,7 +58,8 @@ func TestRecordGivesAQuestionWithPreviewsItsWords(t *testing.T) {
 	if !got.Other.Hidden || got.AllOptionCount != 3 {
 		t.Fatalf("with previews there is no own-answer row: other %+v, rows %d", got.Other, got.AllOptionCount)
 	}
-	if got.Focus != (Focus{Kind: "option", Index: 0}) || got.QuestionIndex != 1 || got.QuestionTotal != 2 || got.SubmitLabel != "Next" || !got.CanChat || got.CanGoBack {
+	// Two questions and the review: three steps, as the relay counts them for every agent.
+	if got.Focus != (Focus{Kind: "option", Index: 0}) || got.QuestionIndex != 1 || got.QuestionTotal != 3 || got.SubmitLabel != "Next" || !got.CanChat || got.CanGoBack {
 		t.Fatalf("position %+v %d/%d %q chat %v back %v", got.Focus, got.QuestionIndex, got.QuestionTotal, got.SubmitLabel, got.CanChat, got.CanGoBack)
 	}
 	// Picking Band is one step down from Pill, then Enter.
@@ -85,7 +86,7 @@ func TestRecordReadsTheSecondQuestionWithItsOwnAnswerRow(t *testing.T) {
 	if got.Other.Hidden || got.AllOptionCount != 4 {
 		t.Fatalf("without previews Claude Code draws the own-answer row: %+v rows %d", got.Other, got.AllOptionCount)
 	}
-	if got.QuestionIndex != 2 || got.QuestionTotal != 2 || got.SubmitLabel != "Submit" || !got.CanGoBack {
+	if got.QuestionIndex != 2 || got.QuestionTotal != 3 || got.SubmitLabel != "Next" || !got.CanGoBack {
 		t.Fatalf("position %d/%d %q back %v", got.QuestionIndex, got.QuestionTotal, got.SubmitLabel, got.CanGoBack)
 	}
 	if got.Options[2].Description != "No shimmer at all" {
@@ -99,6 +100,9 @@ func TestTheReviewIsStillReadFromTheScreen(t *testing.T) {
 	alone := Parse(screen, "claude")
 	if got == nil || alone == nil || got.ID != alone.ID {
 		t.Fatalf("the review shows none of the record's questions, so the screen reads it: %+v %+v", got, alone)
+	}
+	if got.QuestionIndex != 3 || got.QuestionTotal != 3 {
+		t.Fatalf("the review is the last of three steps: %d/%d", got.QuestionIndex, got.QuestionTotal)
 	}
 }
 
