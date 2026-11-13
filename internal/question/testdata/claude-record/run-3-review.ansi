@@ -1,0 +1,27 @@
+[0m[38;2;153;153;153m⏺ [0mUser declined to answer questions
+[0m[38;2;153;153;153m  ⎿  · Which working line do you like? (Pill / Band / Header)[0m
+     [0m[38;2;153;153;153m· How fast should it shimmer? (Slow / Normal / Off)[0m
+
+[0m[38;2;153;153;153m✻[0m [0m[38;2;153;153;153mBaked for 6s · done 12:16 AM[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55m(Whistle test, nothing to answer) Use the AskUserQuestion tool once with two questions. First: 'Which working line?' header 'Line', [0m[48;2;55;55;55m [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55msingle select, options 'Pill' (description 'A glass capsule above the box', preview a 3-line ASCII capsule with the word pill), [0m[48;2;55;55;55m     [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m'Band' (description 'A solid band behind the line', preview a 3-line ASCII band with the word band), 'Header' (description 'A strip [0m[48;2;55;55;55m [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55minside the message box', preview a 3-line ASCII box with a divider). Second: 'How fast should it shimmer?' header 'Shimmer', single [0m[48;2;55;55;55m [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mselect, options 'Slow' (description 'One sweep every three seconds'), 'Normal' (description 'One sweep every two seconds'), 'Off' [0m[48;2;55;55;55m   [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m(description 'No shimmer at all'). Then reply with exactly what was picked.[0m[48;2;55;55;55m                                                          [0m
+
+[0m[38;2;153;153;153m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+←  ☒ Line  ☒ Shimmer [0m[38;2;0;0;0m[48;2;177;185;249m ✔ Submit [0m[38;2;153;153;153m →[0m
+
+[0m[1m[38;2;255;255;255mReview your answers[0m
+
+ ● Which working line?
+   [0m[38;2;78;186;101m→ Band[0m
+ ● How fast should it shimmer?
+   [0m[38;2;78;186;101m→ Slow[0m                         
+
+[0m[38;2;153;153;153mReady to submit your answers?[0m
+
+[0m[38;2;177;185;249m❯ [0m[38;2;153;153;153m1. [0m[38;2;177;185;249mSubmit answers[0m
+  [0m[38;2;153;153;153m2. [0mCancel

@@ -15,6 +15,9 @@ type Option struct {
 	Description string         `json:"description"`
 	Selected    bool           `json:"selected"`
 	Summary     []SummaryEntry `json:"summary,omitempty"`
+	// Preview is what the option would look like, drawn in text, when the
+	// agent's record carries one (Claude's AskUserQuestion previews).
+	Preview string `json:"preview,omitempty"`
 }
 
 // SummaryEntry is one answered question in a final review option, kept
@@ -68,6 +71,7 @@ var (
 	edgePattern           = regexp.MustCompile(`^[│|]\s*|\s*[│|]$`)
 	checkboxPattern       = regexp.MustCompile(`^\s*([❯›]?)\s*(\d+)\.\s*\[([^\]]*)\]\s*(.*?)\s*$`)
 	menuPattern           = regexp.MustCompile(`^\s*([❯›]?)\s*(\d+)\.\s+(.*?)\s*$`)
+	pointerPattern        = regexp.MustCompile(`(?m)^\s*❯\s*\d+\.`)
 	submitPattern         = regexp.MustCompile(`(?i)^\s*([❯›]?)\s*(?:\d+\.\s*)?(submit|next)\s*$`)
 	chatPattern           = regexp.MustCompile(`(?i)^\s*([❯›]?)\s*(?:\d+\.\s*)?chat about this\s*$`)
 	codexHeaderPattern    = regexp.MustCompile(`(?i)^\s*question\s+(\d+)\s*/\s*(\d+)`)
@@ -124,10 +128,23 @@ func ompAskAgent(agent string) bool {
 }
 
 func Parse(text, agent string) *Interaction {
+	return ParseWith(text, agent, nil)
+}
+
+// ParseWith reads a question with the agent's record at hand. For Claude, an
+// open AskUserQuestion call gives the question its words, and the screen only
+// where it stands; anything the record does not cover is read from the screen
+// as before.
+func ParseWith(text, agent string, record Record) *Interaction {
+	normalized := strings.ToLower(agent)
+	if record != nil && strings.Contains(normalized, "claude") && pointerPattern.MatchString(ansiPattern.ReplaceAllString(text, "")) {
+		if interaction := fromRecord(text, record()); interaction != nil {
+			return interaction
+		}
+	}
 	if !LayoutHint(text) {
 		return nil
 	}
-	normalized := strings.ToLower(agent)
 	if ompAskAgent(normalized) {
 		return parseOMP(text)
 	}

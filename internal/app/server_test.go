@@ -2114,6 +2114,7 @@ tab to add notes | enter to submit answer | ←/→ to navigate questions | esc 
 	classification, err := classifyBlockedTransition(
 		context.Background(),
 		"codex",
+		nil,
 		func(context.Context) (string, error) {
 			calls++
 			if calls == 1 {

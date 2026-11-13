@@ -115,6 +115,12 @@ var (
 // Classify determines what, if anything, the live control region is asking
 // the user to do. A blocked agent status is deliberately not an input.
 func Classify(text, agent string) Classification {
+	return ClassifyWith(text, agent, nil)
+}
+
+// ClassifyWith is Classify with the agent's record at hand, so a question is
+// told by what the agent asked rather than by how its screen draws it.
+func ClassifyWith(text, agent string, record Record) Classification {
 	if isAgyAgent(agent) {
 		// ANSI styling can precede or split the focus marker and menu number.
 		// Normalize only after removing it, before any dialog parser runs.
@@ -130,7 +136,7 @@ func Classify(text, agent string) Classification {
 		}
 	}
 	if structuredControls {
-		if interaction := Parse(text, agent); interaction != nil {
+		if interaction := ParseWith(text, agent, record); interaction != nil {
 			return Classification{
 				Kind:           AttentionQuestion,
 				Prompt:         interaction.Question,

@@ -18,6 +18,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/noecho"
 	"github.com/0cv/herdr-mobile-relay/internal/profiles"
 	"github.com/0cv/herdr-mobile-relay/internal/protocol"
+	"github.com/0cv/herdr-mobile-relay/internal/question"
 )
 
 const (
@@ -42,6 +43,9 @@ type CommandResult struct {
 }
 
 type Dispatcher struct {
+	// records finds a pane's open question call in its agent's record, so a
+	// question is checked against what the agent asked, as the phone was shown.
+	records          func(paneID string) question.Record
 	terminalTextKey  string
 	herdr            backend.Backend
 	state            *State
@@ -87,6 +91,19 @@ type paneRead struct {
 	done chan struct{}
 	read herdr.PaneRead
 	err  error
+}
+
+// SetRecords gives the dispatcher the way to a pane's open question call.
+func (d *Dispatcher) SetRecords(records func(paneID string) question.Record) {
+	d.records = records
+}
+
+// record is the pane's open question call, or nil when no way to it is set.
+func (d *Dispatcher) record(paneID string) question.Record {
+	if d.records == nil {
+		return nil
+	}
+	return d.records(paneID)
 }
 
 func NewDispatcher(client backend.Backend, state *State, journal *activity.Journal, logger *slog.Logger) *Dispatcher {

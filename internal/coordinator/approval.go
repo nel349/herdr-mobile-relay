@@ -105,7 +105,7 @@ func (d *Dispatcher) handleApproval(ctx context.Context, receivedAt time.Time, r
 		if err != nil {
 			return EffectResult{Result: d.failErr(requestID, "approval", paneID, err)}
 		}
-		classification := question.Classify(string(read.Content), current.Agent)
+		classification := question.ClassifyWith(string(read.Content), current.Agent, d.record(paneID))
 		if classification.Kind != question.AttentionApproval ||
 			len(classification.Options) != payload.Total ||
 			payload.Index >= len(classification.Options) ||
@@ -323,7 +323,7 @@ func (d *Dispatcher) submitQuestion(ctx context.Context, receivedAt time.Time, r
 		if err != nil {
 			return EffectResult{Result: d.failErr(requestID, action, paneID, err)}
 		}
-		interaction := question.Parse(string(read.Content), current.Agent)
+		interaction := question.ParseWith(string(read.Content), current.Agent, d.record(paneID))
 		if payload.OtherSelected && interaction != nil {
 			d.state.RecordCustomAnswer(paneID, interaction.Question, payload.OtherText)
 		}
@@ -550,7 +550,7 @@ func (d *Dispatcher) watchQuestion(
 			if err != nil {
 				continue
 			}
-			current := question.Parse(string(read.Content), agent.Agent)
+			current := question.ParseWith(string(read.Content), agent.Agent, d.record(paneID))
 			if current != nil {
 				if text := strings.TrimSpace(current.Other.Text); text != "" {
 					d.state.RecordCustomAnswer(paneID, current.Question, text)

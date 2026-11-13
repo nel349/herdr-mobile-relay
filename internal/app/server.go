@@ -673,6 +673,7 @@ func (s *Server) Run(ctx context.Context) error {
 	})
 
 	s.dispatcher = coordinator.NewDispatcher(s.herdrC, s.state, s.journal, s.logger)
+	s.dispatcher.SetRecords(s.openAsked)
 	s.dispatcher.SetProfiles(s.profiles)
 	s.dispatcher.SetBroadcast(s.broadcastCommitted)
 	s.dispatcher.SetWakePoll(func() { s.poller.Wake() })
@@ -1338,7 +1339,7 @@ func (s *Server) Run(ctx context.Context) error {
 				})
 				continue
 			}
-			setAgentAttention(s.state, a, question.Classify(string(read.Content), a.Agent))
+			setAgentAttention(s.state, a, question.ClassifyWith(string(read.Content), a.Agent, s.openAsked(a.PaneID)))
 		}
 	})
 
@@ -1986,7 +1987,7 @@ func (s *Server) enrichBlockedTransition(ctx context.Context, agent *coordinator
 	if agent == nil {
 		return
 	}
-	classification, err := classifyBlockedTransition(ctx, agent.Agent, func(readCtx context.Context) (string, error) {
+	classification, err := classifyBlockedTransition(ctx, agent.Agent, s.openAsked(agent.PaneID), func(readCtx context.Context) (string, error) {
 		attemptCtx, cancel := context.WithTimeout(readCtx, 3*time.Second)
 		defer cancel()
 		read, readErr := s.herdrC.ReadPane(attemptCtx, agent.PaneID, 80, "ansi")
@@ -2005,6 +2006,7 @@ func (s *Server) enrichBlockedTransition(ctx context.Context, agent *coordinator
 func classifyBlockedTransition(
 	ctx context.Context,
 	agent string,
+	record question.Record,
 	read func(context.Context) (string, error),
 ) (question.Classification, error) {
 	classification := question.Classification{
@@ -2016,7 +2018,7 @@ func classifyBlockedTransition(
 		if err != nil {
 			return classification, err
 		}
-		classification = question.Classify(content, agent)
+		classification = question.ClassifyWith(content, agent, record)
 		if classification.Kind != question.AttentionUnknown ||
 			attempt+1 == blockedClassificationAttempts {
 			return classification, nil
@@ -2325,6 +2327,41 @@ func (s *Server) handleConversationHistory(client *transport.ClientConn, inbound
 // only a bounded fallback for agents without a readable transcript. The
 // optional context keeps pane-only callers source compatible while live
 // completion paths pass the captured foreground hint.
+// askedLookback is how many of a conversation's newest entries are read for
+// an open question call: the call is in the newest assistant entry.
+const askedLookback = 4
+
+// openAsked is the way to a pane's open AskUserQuestion call in its agent's
+// record: the newest call with no answer yet, when nothing has been said since.
+// It reads the record only when called.
+func (s *Server) openAsked(paneID string) question.Record {
+	return func() *question.Asked {
+		agent, ok := s.state.Agent(paneID)
+		if !ok || s.conversationM == nil || !isClaudeLike(agent.Agent) || strings.TrimSpace(agent.SessionID) == "" {
+			return nil
+		}
+		page, err := s.conversationM.ReadWithProject(agent.Agent, projectContextForAgent(agent), agent.SessionID, "", askedLookback)
+		if err != nil || !page.Available || len(page.Entries) == 0 {
+			return nil
+		}
+		last := page.Entries[len(page.Entries)-1]
+		if last.Role != "assistant" {
+			return nil
+		}
+		for index := len(last.Tools) - 1; index >= 0; index-- {
+			tool := last.Tools[index]
+			if tool.Name != question.AskTool {
+				continue
+			}
+			if tool.Output != "" || tool.Error || tool.Truncated {
+				return nil
+			}
+			return question.ParseAsked(tool.ID, tool.Input)
+		}
+		return nil
+	}
+}
+
 func (s *Server) latestConversationResponse(agent, cwd, sessionID string, contexts ...conversation.ProjectContext) string {
 	if s.conversationM == nil || conversation.IsKimi(agent) || strings.TrimSpace(sessionID) == "" || !conversation.Supported(agent) {
 		return ""
@@ -3018,7 +3055,7 @@ func (s *Server) classifyPaneResponse(message, response map[string]any) map[stri
 	}
 	paneID, _ := message["pane_id"].(string)
 	agent, _ := s.agentInfo(paneID)
-	classification := question.Classify(content, agent)
+	classification := question.ClassifyWith(content, agent, s.openAsked(paneID))
 	response["attention_kind"] = classification.Kind
 	response["prompt"] = classification.Prompt
 	response["command"] = classification.Command
