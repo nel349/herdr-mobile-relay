@@ -760,7 +760,11 @@ func browseErrorFor(code, message string, retryable bool) *BrowseError {
 func (b *Browser) readFilePage(ctx context.Context, request BrowseRequest, omo bool) (BrowsePage, error) {
 	if request.Cursor == "" {
 		if !omo && isClaudeProvider(request.Scope.Provider) {
-			return b.readClaudeChainPage(ctx, request)
+			page, err := b.readClaudeChainPage(ctx, request)
+			if err == nil && page.Available && page.State == BrowseReady {
+				page.Entries = append(page.Entries, b.claudeWaitingMessages(request.Scope)...)
+			}
+			return page, err
 		}
 		return b.readRecentFilePage(ctx, request, omo)
 	}

@@ -956,7 +956,37 @@ func parseClaudeRecord(record map[string]any) (string, string) {
 		}
 		return role, strings.Join(kept, "\n")
 	}
-	return role, textBlocks(content)
+	return role, claudeAssistantText(content)
+}
+
+// claudeAssistantText is what Claude said in one assistant record, as the Claude app shows it:
+// its text blocks, and its thinking blocks that hold words, which recent Claude Code records
+// for the narration it writes while it works ("I'm going with SQLite", "Now the ingest:").
+// A thinking block with no words is the signed placeholder of reasoning never shown, and stays
+// hidden. Blocks keep their order.
+func claudeAssistantText(content any) string {
+	blocks, ok := content.([]any)
+	if !ok {
+		return textBlocks(content)
+	}
+	said := make([]string, 0, len(blocks))
+	for _, rawBlock := range blocks {
+		block, ok := rawBlock.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch stringValue(block["type"]) {
+		case "text", "input_text", "output_text":
+			if text := stringValue(block["text"]); text != "" {
+				said = append(said, text)
+			}
+		case "thinking":
+			if thought := stringValue(block["thinking"]); strings.TrimSpace(thought) != "" {
+				said = append(said, thought)
+			}
+		}
+	}
+	return strings.Join(said, "\n")
 }
 
 // parseClaudeQueuedPrompt returns a message the person typed while Claude was

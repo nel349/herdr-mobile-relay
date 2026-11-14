@@ -592,6 +592,48 @@ func TestClaudeConversationShowsMessagesTypedWhileClaudeWorks(t *testing.T) {
 	}
 }
 
+// Recent Claude Code records the narration Claude writes while it works as thinking with
+// words, which the Claude app shows as Claude's message. It is shown; a thinking block with no
+// words, the signed placeholder of reasoning never shown, is not. Shapes copied from a real
+// Claude Code 2.1.325 transcript.
+func TestClaudeConversationShowsWordsRecordedAsThinking(t *testing.T) {
+	reader, home := testReader(t)
+	path := filepath.Join(home, ".claude", "projects", "-work", testSessionID+".jsonl")
+	assistant := func(at string, blocks ...map[string]any) map[string]any {
+		content := make([]any, len(blocks))
+		for index, block := range blocks {
+			content[index] = block
+		}
+		return map[string]any{"type": "assistant", "timestamp": at, "isSidechain": false,
+			"message": map[string]any{"role": "assistant", "content": content}}
+	}
+	writeRows(t, path,
+		map[string]any{"type": "user", "timestamp": "2026-11-14T09:05:18Z", "message": map[string]any{"content": "let's start a spike"}},
+		assistant("2026-11-14T09:06:00Z", map[string]any{"type": "thinking", "thinking": "", "signature": "CAQSqgoK"}),
+		assistant("2026-11-14T09:06:10Z",
+			map[string]any{"type": "thinking", "thinking": "I'm going with SQLite via rusqlite (bundled).", "signature": "CAQS"},
+			map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": "cargo --version"}}),
+		assistant("2026-11-14T09:06:20Z",
+			map[string]any{"type": "thinking", "thinking": "Now the ingest:", "signature": "CAQS"},
+			map[string]any{"type": "text", "text": "Pricing is confirmed."}),
+		assistant("2026-11-14T09:06:30Z", map[string]any{"type": "thinking", "thinking": "  \n ", "signature": "CAQS"}),
+	)
+	page, err := reader.Read("claude", testSessionID, "", 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, entry := range page.Entries {
+		if entry.Role == "assistant" && entry.Text != "" {
+			said = append(said, entry.Text)
+		}
+	}
+	want := []string{"I'm going with SQLite via rusqlite (bundled).", "Now the ingest:\nPricing is confirmed."}
+	if strings.Join(said, "|") != strings.Join(want, "|") {
+		t.Fatalf("Claude said %q, want %q", said, want)
+	}
+}
+
 // A message sent from a phone reaches Claude Code as a paste, and is recorded
 // wrapped in pasted_content tags. The person's words are shown, unwrapped, so
 // the phone can tell its own message from a second one. Shapes copied from a
