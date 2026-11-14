@@ -496,7 +496,7 @@ func (m *Manager) Finish(request FinishRequest) (FinishResult, error) {
 			}
 			return fail(idErr)
 		}
-		extension := canonicalExtension(item.spec.MediaType)
+		extension := storedExtension(item.spec)
 		relPath := "objects/" + ref + extension
 		if closeErr := item.file.Close(); closeErr != nil {
 			item.file = nil
@@ -870,9 +870,13 @@ func (m *Manager) loadAttachmentsLocked() (int, error) {
 		attachment := stored.Attachment
 		decoded, decodeErr := base64.RawURLEncoding.DecodeString(attachment.Ref)
 		_, specErr := normalizeSpec(FileSpec{Name: attachment.Name, MediaType: attachment.MediaType, Bytes: attachment.Bytes}, m.maxFile)
-		expectedPath := "objects/" + attachment.Ref + canonicalExtension(attachment.MediaType)
+		// Where it is kept: under its own extension when it is text, as storedExtension keeps it,
+		// or under its type's, as everything was kept before text kept its own.
+		spec := FileSpec{Name: attachment.Name, MediaType: attachment.MediaType}
+		expectedPath := "objects/" + attachment.Ref + storedExtension(spec)
+		earlierPath := "objects/" + attachment.Ref + canonicalExtension(attachment.MediaType)
 		if decodeErr != nil || len(decoded) != 24 || specErr != nil || !validDigest(attachment.SHA256) ||
-			!validDiskTarget(stored.Target) || stored.RelPath != expectedPath || attachment.ExpiresAt.IsZero() {
+			!validDiskTarget(stored.Target) || (stored.RelPath != expectedPath && stored.RelPath != earlierPath) || attachment.ExpiresAt.IsZero() {
 			dropped++
 			continue
 		}
@@ -1087,7 +1091,7 @@ var allowedTypes = map[string]map[string]bool{
 	"application/pdf":  {".pdf": true},
 	"application/json": {".json": true},
 	"text/csv":         {".csv": true},
-	"text/plain":       {".txt": true, ".text": true, ".log": true},
+	"text/plain":       textExtensions,
 	"text/markdown":    {".md": true, ".markdown": true},
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   {".docx": true},
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         {".xlsx": true},
@@ -1095,6 +1099,34 @@ var allowedTypes = map[string]map[string]bool{
 	"application/vnd.oasis.opendocument.text":                                   {".odt": true},
 	"application/vnd.oasis.opendocument.spreadsheet":                            {".ods": true},
 	"application/vnd.oasis.opendocument.presentation":                           {".odp": true},
+}
+
+// textExtensions are the plain-text files a phone may send a session, as the Claude apps take
+// them: notes and logs, and source code and configuration, which Claude reads as text. A
+// file's own name is kept in what is stored, so Claude sees it is Swift or Python, not a .txt.
+// Hidden files such as .env are never among them: a name starting with a dot has no extension.
+var textExtensions = map[string]bool{
+	".txt": true, ".text": true, ".log": true,
+	".swift": true, ".m": true, ".mm": true, ".h": true, ".c": true, ".cc": true, ".cpp": true, ".hpp": true,
+	".py": true, ".rb": true, ".go": true, ".rs": true, ".java": true, ".kt": true, ".kts": true, ".scala": true,
+	".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".tsx": true, ".jsx": true, ".vue": true, ".svelte": true,
+	".cs": true, ".php": true, ".lua": true, ".dart": true, ".r": true, ".pl": true, ".ex": true, ".exs": true,
+	".sh": true, ".bash": true, ".zsh": true, ".fish": true, ".ps1": true,
+	".sql": true, ".graphql": true, ".proto": true,
+	".html": true, ".htm": true, ".css": true, ".scss": true, ".xml": true, ".svg": true,
+	".yaml": true, ".yml": true, ".toml": true, ".ini": true, ".cfg": true, ".conf": true,
+	".gradle": true, ".tf": true, ".diff": true, ".patch": true, ".tex": true, ".rst": true,
+}
+
+// storedExtension is the extension a file is kept under: a text file its own, so its kind is
+// not lost, anything else the one its media type always takes.
+func storedExtension(spec FileSpec) string {
+	if spec.MediaType == "text/plain" {
+		if extension := strings.ToLower(filepath.Ext(spec.Name)); textExtensions[extension] {
+			return extension
+		}
+	}
+	return canonicalExtension(spec.MediaType)
 }
 
 func canonicalExtension(mediaType string) string {
