@@ -1014,6 +1014,22 @@ func (s *Server) Run(ctx context.Context) error {
 			home, _ := os.UserHomeDir()
 			listing := fsutil.ListDirectories(path, home)
 			s.sendCommandResult(client, requestID, "list_directories", true, "completed", "", "", listing)
+		case "create_directory":
+			// One new, empty folder inside the home folder, for a session to start in. A
+			// change, so read-only devices are refused before this, and it is audited.
+			requestID, _ := msg["request_id"].(string)
+			path, _ := msg["path"].(string)
+			name, _ := msg["name"].(string)
+			home, _ := os.UserHomeDir()
+			listing, err := fsutil.CreateDirectory(path, name, home)
+			result := &coordinator.CommandResult{RequestID: requestID, Action: "create_directory", OK: err == nil, Phase: "completed", Data: listing}
+			if err != nil {
+				result.Phase, result.Error, result.Data = "failed", err.Error(), nil
+			}
+			if auditedWrite {
+				s.recordWriteAudit(client, msg, result)
+			}
+			s.hub.Send(client, commandResultMessage(result))
 		case "list_slash_commands":
 			requestID, _ := msg["request_id"].(string)
 			paneID, _ := msg["pane_id"].(string)

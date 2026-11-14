@@ -115,6 +115,7 @@ var actionCatalog = map[string]ActionMetadata{
 	"clarify_question":           mutateAction("clarify_question", true, true),
 	"clear_activities":           mutateAction("clear_activities", false, false),
 	"copy_agent_response":        mutateAction("copy_agent_response", false, false),
+	"create_directory":           mutateAction("create_directory", false, true),
 	"deploy_app_update":          mutateAction("deploy_app_update", false, false),
 	"create_device_invitation":   mutateAction("create_device_invitation", false, true),
 	"device_list":                readAction("device_list"),
