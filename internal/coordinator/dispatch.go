@@ -416,19 +416,28 @@ func (d *Dispatcher) handlePrompt(ctx context.Context, receivedAt time.Time, req
 	if agent, ok := d.state.Agent(paneID); ok {
 		requiresEnter = isQoderAgent(agent.Agent)
 	}
+	// A phone that lost the line before the answer came sends the same prompt again under the
+	// same request id. The ledger answers that with the first result, or joins it while it runs,
+	// so the prompt is typed once however many times it arrives.
 	result := d.schedule(ctx, ScheduleOptions{
-		Command: d.command(ctx, receivedAt, requestID, CommandPrompt, paneID, commandDeadline, text),
+		Command:     d.command(ctx, receivedAt, requestID, CommandPrompt, paneID, commandDeadline, text),
+		LedgerKey:   promptLedgerKey(paneID, requestID),
+		PayloadHash: hashPayload(text),
 	}, EffectFunc(func(effectCtx context.Context, token WorkerToken) EffectResult {
 		if err := d.deliverPrompt(effectCtx, token, text, requiresEnter); err != nil {
 			return EffectResult{Result: d.failErr(requestID, action, paneID, err)}
 		}
 		return EffectResult{Result: completed(requestID, action, paneID, nil)}
 	}))
-	if result.OK {
+	if result.OK && !result.replayed {
 		d.recordActivityWithExtract(action, "sent", "Prompt sent", text, paneID, requestID)
 		d.wake()
 	}
 	return result
+}
+
+func promptLedgerKey(paneID, requestID string) string {
+	return "prompt\x00" + paneID + "\x00" + requestID
 }
 
 func (d *Dispatcher) deliverPrompt(ctx context.Context, token WorkerToken, text string, requiresEnter bool) error {
