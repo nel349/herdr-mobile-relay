@@ -147,6 +147,11 @@ func ClassifyWith(text, agent string, record Record) Classification {
 		}
 		if options, focus, command := liveApprovalDetails(text, agent); len(options) > 0 {
 			summaryLines := approvalSummaryLines(text, agent)
+			if asked := claudeTrustAsks(cleanLines(text)); asked != nil && strings.Contains(strings.ToLower(agent), "claude") {
+				// Claude's own words for the trust question, not the screen around it: the
+				// same wherever the pointer is.
+				summaryLines = asked
+			}
 			if command == "" && strings.Contains(strings.ToLower(agent), "claude") {
 				if dialog := claudeDialogLines(text); dialog != nil {
 					command = claudeDialogCommand(dialog)
@@ -342,6 +347,11 @@ func liveApprovalDetails(text, agent string) ([]string, int, string) {
 		options, focus := ompPlanApprovalDetails(lines)
 		return options, focus, ""
 	}
+	if strings.Contains(normalized, "claude") {
+		if options, focus, command := claudeTrustDetails(lines); len(options) > 0 {
+			return options, focus, command
+		}
+	}
 	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	menuLines := make([]string, len(rawLines))
 	for index, line := range rawLines {
@@ -417,6 +427,11 @@ func approvalDialogSource(text, agent string) string {
 		return ""
 	}
 	if strings.Contains(normalized, "claude") {
+		// The trust question is the same question wherever the pointer is: its folder and its
+		// choices, nothing drawn around them.
+		if options, _, command := claudeTrustDetails(cleanLines(text)); len(options) > 0 {
+			return command + "\n" + strings.Join(options, "\n")
+		}
 		if dialog := claudeDialogLines(text); dialog != nil {
 			return strings.Join(dialog, "\n")
 		}
@@ -912,3 +927,96 @@ func isAgyAgent(agent string) bool {
 // agyStatusLinePattern matches the "Context [...]" usage bar Antigravity keeps
 // under its dialogs; it is chrome, not output newer than the menu.
 var agyStatusLinePattern = regexp.MustCompile(`^\s*Context \[`)
+
+// Claude Code asks whether to trust a folder the first time it runs there, before anything
+// else: "Is this a project you created or one you trust?", with "No, exit" and "Yes, I trust
+// this folder", unnumbered and the refusal first. A session started from a phone stops there,
+// so it is offered as an approval, answered like any other by moving the pointer. Only when it
+// is the last thing on screen: a copy above newer output is history, not a question.
+var (
+	claudeTrustQuestion = regexp.MustCompile(`(?i)\b(?:one you trust|trust the files in this folder|do you trust)\b`)
+	claudeTrustRow      = regexp.MustCompile(`^(❯\s*)?(?:\d+\.\s+)?((?:Yes|No)\b.*)$`)
+	claudeTrustFooter   = regexp.MustCompile(`(?i)enter to confirm|esc to (?:cancel|exit)`)
+)
+
+func claudeTrustDetails(lines []string) ([]string, int, string) {
+	question := -1
+	for index := len(lines) - 1; index >= 0; index-- {
+		if claudeTrustQuestion.MatchString(lines[index]) {
+			question = index
+			break
+		}
+	}
+	if question < 0 {
+		return nil, 0, ""
+	}
+	var options []string
+	focus, last := 0, -1
+	trusts, exits := false, false
+	for index := question + 1; index < len(lines) && index <= question+12; index++ {
+		match := claudeTrustRow.FindStringSubmatch(lines[index])
+		if match == nil {
+			if len(options) > 0 && lines[index] != "" {
+				break
+			}
+			continue
+		}
+		label := compact(match[2], 200)
+		lower := strings.ToLower(label)
+		trusts = trusts || strings.Contains(lower, "trust") || strings.Contains(lower, "proceed")
+		exits = exits || strings.Contains(lower, "exit")
+		if match[1] != "" {
+			focus = len(options)
+		}
+		options = append(options, label)
+		last = index
+	}
+	if len(options) < 2 || !trusts || !exits {
+		return nil, 0, ""
+	}
+	// Nothing after the choices but the dialog's own footer.
+	for _, line := range lines[last+1:] {
+		if line != "" && !claudeTrustFooter.MatchString(line) {
+			return nil, 0, ""
+		}
+	}
+	folder := ""
+	for index := question - 1; index >= 0 && index >= question-6; index-- {
+		if strings.HasPrefix(strings.ToLower(lines[index]), "accessing workspace") {
+			for _, next := range lines[index+1 : question] {
+				if next != "" {
+					folder = next
+					break
+				}
+			}
+			break
+		}
+	}
+	command := "Trust this folder?"
+	if folder != "" {
+		command = "Trust " + folder + "?"
+	}
+	return options, focus, command
+}
+
+// What Claude's trust question says, in its own words: from the question to the end of its
+// paragraph. Nil when the trust question is not what is asked now.
+func claudeTrustAsks(lines []string) []string {
+	if options, _, _ := claudeTrustDetails(lines); len(options) == 0 {
+		return nil
+	}
+	for index := len(lines) - 1; index >= 0; index-- {
+		if !claudeTrustQuestion.MatchString(lines[index]) {
+			continue
+		}
+		var asked []string
+		for _, line := range lines[index:] {
+			if line == "" {
+				break
+			}
+			asked = append(asked, line)
+		}
+		return asked
+	}
+	return nil
+}
