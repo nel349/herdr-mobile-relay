@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
 )
 
 const defaultJSONLBufferBytes = 64 * 1024
@@ -47,6 +46,9 @@ type JSONLRecordReader struct {
 	digest       io.Writer
 	checkpoint   func() error
 	readObserver func(int64)
+	// scratch gathers a record that spans several buffered fragments, so the
+	// record is copied once at its final size instead of grown by doubling.
+	scratch []byte
 }
 
 func NewJSONLRecordReader(
@@ -161,6 +163,7 @@ func (r *JSONLRecordReader) Next() (JSONLRecord, error) {
 
 		record := JSONLRecord{Start: r.position}
 		var raw []byte
+		r.scratch = r.scratch[:0]
 		var rawBytes int64
 		overSized := false
 		hadNewline := false
@@ -191,7 +194,7 @@ func (r *JSONLRecordReader) Next() (JSONLRecord, error) {
 						overSized = true
 						raw = nil
 					} else {
-						raw = append(raw, content...)
+						r.scratch = append(r.scratch, content...)
 						rawBytes += int64(len(content))
 					}
 				}
@@ -212,6 +215,9 @@ func (r *JSONLRecordReader) Next() (JSONLRecord, error) {
 			}
 			break
 		}
+		if !overSized && rawBytes > 0 {
+			raw = bytes.Clone(r.scratch)
+		}
 
 		record.End = r.position
 		record.StartsInside = record.Start == r.start && r.startsInside
@@ -227,7 +233,7 @@ func (r *JSONLRecordReader) Next() (JSONLRecord, error) {
 			record.Complete = hadNewline
 			return record, nil
 		}
-		if strings.TrimSpace(string(raw)) == "" {
+		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 		record.Raw = raw
@@ -295,6 +301,11 @@ func collectJSONLRecordsBytes(ctx context.Context, data []byte, start int64, sta
 					if rawBytes+int64(len(content)) > maxBytes {
 						over = true
 						raw = nil
+					} else if raw == nil {
+						// Most records arrive in one fragment; size the copy to it
+						// rather than growing an empty slice by doubling.
+						raw = append(make([]byte, 0, len(content)), content...)
+						rawBytes += int64(len(content))
 					} else {
 						raw = append(raw, content...)
 						rawBytes += int64(len(content))
@@ -323,7 +334,7 @@ func collectJSONLRecordsBytes(ctx context.Context, data []byte, start int64, sta
 			overSized++
 			continue
 		}
-		if strings.TrimSpace(string(raw)) == "" {
+		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 		record.Raw = raw

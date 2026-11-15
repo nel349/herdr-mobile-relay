@@ -385,13 +385,7 @@ func (h *Hub) Send(client *ClientConn, message any) bool {
 	if err != nil {
 		return false
 	}
-	if !h.push(client, data, kind, replaceable) {
-		client.logger.Warn("send buffer full, evicting client")
-		h.slowClientEvictions.Add(1)
-		h.removeClient(client)
-		return false
-	}
-	return true
+	return h.deliver(client, data, kind, replaceable)
 }
 
 func (h *Hub) SendByID(clientID string, message any) bool {
@@ -418,10 +412,7 @@ func (h *Hub) Broadcast(message any) {
 	}
 	h.mu.RUnlock()
 	for _, client := range clients {
-		if !h.push(client, data, kind, replaceable) {
-			h.slowClientEvictions.Add(1)
-			h.removeClient(client)
-		}
+		h.deliver(client, data, kind, replaceable)
 	}
 }
 
@@ -551,26 +542,47 @@ func (h *Hub) clientRegistered(client *ClientConn) bool {
 func (h *Hub) pushPrepared(clients []*ClientConn, messages []preparedMessage) {
 	for _, client := range clients {
 		for _, message := range messages {
-			if !h.push(client, message.data, message.kind, message.replaceable) {
-				h.slowClientEvictions.Add(1)
-				h.removeClient(client)
+			if !h.deliver(client, message.data, message.kind, message.replaceable) {
 				break
 			}
 		}
 	}
 }
 
-func (h *Hub) push(client *ClientConn, data []byte, kind string, replaceable bool) bool {
-	result := client.buf.pushTyped(data, kind, replaceable)
-	if result == pushRejected {
+// deliver queues one message for client. Only a buffer that is genuinely full
+// (or a message too large for it) evicts the client. A client that was
+// already removed has a closed buffer: a reply finishing after its client
+// left is dropped quietly, since logging it as a full buffer blamed the
+// buffer for a disconnect that had already happened and counted an eviction
+// that never took place.
+func (h *Hub) deliver(client *ClientConn, data []byte, kind string, replaceable bool) bool {
+	switch h.push(client, data, kind, replaceable) {
+	case pushQueued, pushCoalesced:
+		return true
+	case pushClosed:
+		client.logger.Debug("dropped message for disconnected client", "message_type", kind)
+		return false
+	default:
+		client.logger.Warn("send buffer full, evicting client",
+			"message_type", kind, "message_bytes", len(data),
+			"queued_items", client.buf.Len(), "queued_bytes", client.buf.Bytes(),
+			"queued_types", client.buf.queuedTypes())
+		h.slowClientEvictions.Add(1)
+		h.removeClient(client)
 		return false
 	}
+}
+
+func (h *Hub) push(client *ClientConn, data []byte, kind string, replaceable bool) pushResult {
+	result := client.buf.pushTyped(data, kind, replaceable)
 	if result == pushCoalesced {
 		h.coalesced.Add(1)
 	}
-	observeAtomicMax(&h.outboundHighWaterItem, uint64(client.buf.Len()))
-	observeAtomicMax(&h.outboundHighWaterByte, uint64(client.buf.Bytes()))
-	return true
+	if result == pushQueued || result == pushCoalesced {
+		observeAtomicMax(&h.outboundHighWaterItem, uint64(client.buf.Len()))
+		observeAtomicMax(&h.outboundHighWaterByte, uint64(client.buf.Bytes()))
+	}
+	return result
 }
 
 func encodeMessage(message any) ([]byte, string, bool, error) {

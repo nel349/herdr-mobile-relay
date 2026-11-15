@@ -67,6 +67,16 @@ func openSnapshotIndex(root, snapshotID string, metadata snapshotMetadata) (*sna
 		return nil, errors.New("invalid conversation snapshot id")
 	}
 	path := filepath.Join(root, "snapshot-"+snapshotID+".db")
+	db, err := openSnapshotDB(path, metadata)
+	if err != nil {
+		return nil, err
+	}
+	return &snapshotIndex{path: path, db: db}, nil
+}
+
+// openSnapshotDB opens the snapshot database at path, creating it or opening
+// a copy made by replaceFrom, ensures its buckets, and records metadata.
+func openSnapshotDB(path string, metadata snapshotMetadata) (*bolt.DB, error) {
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
 			return nil, errors.New("conversation snapshot is not a regular file")
@@ -87,7 +97,12 @@ func openSnapshotIndex(root, snapshotID string, metadata snapshotMetadata) (*sna
 	if err != nil {
 		return nil, err
 	}
-	index := &snapshotIndex{path: path, db: db}
+	// A snapshot is a cache of one process: NewBrowser deletes every snapshot
+	// file at start, so a crash never reopens one. Syncing each indexing batch
+	// to disk bought no durability and, with one commit per batch, made the
+	// fsyncs the larger part of preparing a long transcript. The finished
+	// snapshot is still synced once before it is published (see sync).
+	db.NoSync = true
 	err = db.Update(func(tx *bolt.Tx) error {
 		for _, bucket := range [][]byte{metaBucket, entriesBucket, pendingBucket} {
 			if _, err := tx.CreateBucketIfNotExists(bucket); err != nil {
@@ -101,7 +116,54 @@ func openSnapshotIndex(root, snapshotID string, metadata snapshotMetadata) (*sna
 		_ = os.Remove(path)
 		return nil, err
 	}
-	return index, nil
+	return db, nil
+}
+
+// replaceFrom makes this index a copy of source (its entries and its pending
+// tool calls), keeping this index's own metadata, so indexing can continue
+// where source stopped. It reports false, with this index still empty and
+// usable, when the copy could not be made. An error means this index could
+// not be restored and is closed.
+func (s *snapshotIndex) replaceFrom(source *snapshotIndex) (bool, error) {
+	if s == nil || source == nil || s == source {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return false, errors.New("conversation snapshot is closed")
+	}
+	metadata, err := snapshotMetadataFrom(s.db)
+	if err != nil {
+		return false, nil
+	}
+	closeErr := s.db.Close()
+	s.db = nil
+	if closeErr == nil {
+		if err := source.copyTo(s.path); err == nil {
+			if db, err := openSnapshotDB(s.path, metadata); err == nil {
+				s.db = db
+				return true, nil
+			}
+		}
+	}
+	_ = os.Remove(s.path)
+	db, err := openSnapshotDB(s.path, metadata)
+	if err != nil {
+		return false, err
+	}
+	s.db = db
+	return false, nil
+}
+
+// copyTo writes a consistent copy of the snapshot database to path.
+func (s *snapshotIndex) copyTo(path string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.db == nil {
+		return errors.New("conversation snapshot is closed")
+	}
+	return s.db.View(func(tx *bolt.Tx) error { return tx.CopyFile(path, 0o600) })
 }
 
 func (s *snapshotIndex) close() error {
@@ -148,8 +210,12 @@ func (s *snapshotIndex) metadata() (snapshotMetadata, error) {
 	if s.db == nil {
 		return snapshotMetadata{}, errors.New("conversation snapshot is closed")
 	}
+	return snapshotMetadataFrom(s.db)
+}
+
+func snapshotMetadataFrom(db *bolt.DB) (snapshotMetadata, error) {
 	var metadata snapshotMetadata
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := db.View(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(metaBucket)
 		if bucket == nil {
 			return errSnapshotCorrupt

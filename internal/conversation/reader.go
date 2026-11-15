@@ -168,9 +168,14 @@ func RecordedSupported(agent string) bool {
 	}
 }
 
+// identifierSeparators drops the separators that agent names and block types
+// may be spelled with. A Replacer is safe for concurrent use; building one per
+// call allocated its lookup table for every projected record.
+var identifierSeparators = strings.NewReplacer("-", "", "_", "", " ", "")
+
 func normalizedAgent(agent string) string {
 	value := strings.ToLower(strings.TrimSpace(agent))
-	value = strings.NewReplacer("-", "", "_", "", " ", "").Replace(value)
+	value = identifierSeparators.Replace(value)
 	if value == "grokbuild" {
 		return "grok"
 	}
@@ -882,7 +887,7 @@ func normalizeEntriesForResponse(entries []Entry) BrowseDiagnostics {
 }
 
 func normalizedBlockType(value any) string {
-	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(stringValue(value)))
+	return identifierSeparators.Replace(strings.ToLower(stringValue(value)))
 }
 
 func firstString(record map[string]any, keys ...string) string {

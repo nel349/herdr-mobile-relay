@@ -2,6 +2,9 @@ package transport
 
 import (
 	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -36,6 +39,10 @@ const (
 	pushRejected pushResult = iota
 	pushQueued
 	pushCoalesced
+	// pushClosed means the client was already removed. A reply that finishes
+	// after its client left (a slow history read, say) lands here; it is not a
+	// full buffer and must not be reported or counted as one.
+	pushClosed
 )
 
 func newSendBuffer(maxItems, maxBytes int) *sendBuffer {
@@ -52,14 +59,15 @@ func (b *sendBuffer) Push(data []byte) bool {
 }
 
 func (b *sendBuffer) PushTyped(data []byte, kind string, replaceable bool) bool {
-	return b.pushTyped(data, kind, replaceable) != pushRejected
+	result := b.pushTyped(data, kind, replaceable)
+	return result == pushQueued || result == pushCoalesced
 }
 
 func (b *sendBuffer) pushTyped(data []byte, kind string, replaceable bool) pushResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return pushRejected
+		return pushClosed
 	}
 	if len(data) > b.maxBytes {
 		return pushRejected
@@ -122,6 +130,36 @@ func (b *sendBuffer) Bytes() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.bytes
+}
+
+// queuedTypes counts the queued messages by type, most frequent first, for
+// the log line of a genuinely full buffer.
+func (b *sendBuffer) queuedTypes() string {
+	b.mu.Lock()
+	counts := make(map[string]int)
+	for _, item := range b.items {
+		counts[item.messageType]++
+	}
+	b.mu.Unlock()
+	kinds := make([]string, 0, len(counts))
+	for kind := range counts {
+		kinds = append(kinds, kind)
+	}
+	sort.Slice(kinds, func(i, j int) bool {
+		if counts[kinds[i]] != counts[kinds[j]] {
+			return counts[kinds[i]] > counts[kinds[j]]
+		}
+		return kinds[i] < kinds[j]
+	})
+	parts := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		name := kind
+		if name == "" {
+			name = "untyped"
+		}
+		parts = append(parts, name+"="+strconv.Itoa(counts[kind]))
+	}
+	return strings.Join(parts, ",")
 }
 
 func messageType(data []byte) string {

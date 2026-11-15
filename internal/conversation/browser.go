@@ -269,10 +269,14 @@ type browseJob struct {
 	chainValidationErr     error
 	chainValidationDone    bool
 	autoRetried            bool
-	queued                 bool
-	running                bool
-	lastAccess             time.Time
-	retired                bool
+	// scan and scanComplete record a finished scan's accumulators, so a later
+	// snapshot of the same growing transcript can continue from this one.
+	scan         snapshotScanState
+	scanComplete bool
+	queued       bool
+	running      bool
+	lastAccess   time.Time
+	retired      bool
 }
 
 type Browser struct {
@@ -324,6 +328,7 @@ type Browser struct {
 	chainWorkerCaptureObserver       func([]claudeRangeEvidence)
 	chainWorkerBeforeCaptureObserver func()
 	workerBeforeFinishObserver       func(*browseJob)
+	snapshotScanObserver             func(start, end int64)
 	recentCache                      *recentProjectionCache
 	kimiProjection                   *kimiProjectionSnapshot
 	kimiProjectionObserver           func()
@@ -1527,7 +1532,21 @@ func (b *Browser) releaseJob(job *browseJob) {
 	if job.readers > 0 {
 		job.readers--
 	}
+	var index *snapshotIndex
+	var sourceFile *os.File
+	if job.retired && job.readers == 0 {
+		// A superseded snapshot keeps its files until the last read in flight
+		// on it finishes (see retireSupersededSnapshots).
+		index, job.index = job.index, nil
+		sourceFile, job.source.file = job.source.file, nil
+	}
 	job.mu.Unlock()
+	if sourceFile != nil {
+		_ = sourceFile.Close()
+	}
+	if index != nil {
+		_ = index.remove()
+	}
 }
 
 func (b *Browser) jobMatches(job *browseJob, scope BrowseScope, source fileSource, start, end, boundary int64, digest string) bool {
@@ -1795,6 +1814,8 @@ func (b *Browser) retryJob(ctx context.Context, job *browseJob, foreground ...*c
 	job.chainValidationRunning = false
 	job.chainValidationErr = nil
 	job.chainValidationDone = false
+	job.scan = snapshotScanState{}
+	job.scanComplete = false
 	job.err = nil
 	job.queued = true
 	job.lastInterest = time.Now()
@@ -2277,10 +2298,25 @@ func (b *Browser) runJob(job *browseJob) {
 		b.observeChainPreparationScan()
 	}
 	scanDigest := sha256.New()
-	records, err := NewJSONLRecordReader(b.ctx, file, 0, job.source.end, b.options.MaxRecordBytes, func(progress JSONLRecordProgress) {
+	scanStart := int64(0)
+	scan := snapshotScanState{}
+	if chainContextID == "" {
+		// Continue from an earlier snapshot of this transcript when the bytes it
+		// indexed are unchanged; the scan digest below still covers [0, end).
+		seededStart, seededScan, seedErr := b.seedSnapshotFromPrior(job, file, scanDigest)
+		if seedErr != nil {
+			b.failJob(job, "index_failed", "History preparation could not store its index.", true)
+			return
+		}
+		scanStart, scan = seededStart, seededScan
+	}
+	if b.snapshotScanObserver != nil {
+		b.snapshotScanObserver(scanStart, job.source.end)
+	}
+	records, err := NewJSONLRecordReader(b.ctx, file, scanStart, job.source.end, b.options.MaxRecordBytes, func(progress JSONLRecordProgress) {
 		job.mu.Lock()
-		job.scannedBytes = progress.ScannedBytes
-		job.sourceBytes = progress.SourceBytes
+		job.scannedBytes = scanStart + progress.ScannedBytes
+		job.sourceBytes = scanStart + progress.SourceBytes
 		job.mu.Unlock()
 	})
 	if err != nil {
@@ -2295,11 +2331,11 @@ func (b *Browser) runJob(job *browseJob) {
 		}
 		return nil
 	})
-	diagnostics := BrowseDiagnostics{}
-	var plan *OMOTodoState
-	todoSeen, todoValid := false, false
+	diagnostics := scan.diagnostics
+	plan := scan.plan
+	todoSeen, todoValid := scan.todoSeen, scan.todoValid
 	recordCount := 0
-	const maxBatchRecords = 64
+	const maxBatchRecords = 512
 	const maxBatchBytes = 4 * 1024 * 1024
 	for {
 		batch := make([]JSONLRecord, 0, maxBatchRecords)
@@ -2407,6 +2443,7 @@ func (b *Browser) runJob(job *browseJob) {
 		b.failJob(job, "source_changed", "The conversation source changed while it was being prepared.", false)
 		return
 	}
+	finalScan := snapshotScanState{diagnostics: diagnostics, plan: plan, todoSeen: todoSeen, todoValid: todoValid}.clone()
 	if normalizedAgent(job.scope.Provider) == "omo" || normalizedAgent(job.scope.Provider) == "ohmyopencode" {
 		if todoSeen && !todoValid {
 			diagnostics.CorruptRecords++
@@ -2474,6 +2511,8 @@ func (b *Browser) runJob(job *browseJob) {
 	job.plan = cloneTodo(plan)
 	job.total = count
 	job.sourceDigest = secondDigest
+	job.scan = finalScan
+	job.scanComplete = true
 	if verifiedInfo != nil {
 		job.validatedSize = verifiedInfo.Size()
 		job.validatedModTime = verifiedInfo.ModTime().UnixNano()
@@ -2489,6 +2528,8 @@ func (b *Browser) runJob(job *browseJob) {
 			b.updateClaudeChainLineageEvidenceLocked(chain)
 		}
 		b.mu.Unlock()
+	} else {
+		b.retireSupersededSnapshots(job)
 	}
 }
 
