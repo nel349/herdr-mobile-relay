@@ -117,7 +117,7 @@ func TestAuditedWriteSetCoversRemoteAgentMutations(t *testing.T) {
 		"tab_reorder", "agent_start", "agent_clear", "agent_restart", "workspace_create",
 		"workspace_rename", "workspace_reorder", "workspace_close", "worktree_create",
 		"worktree_open", "worktree_remove", "upload_begin", "upload_chunk",
-		"upload_finish", "upload_cancel", "send_secret", "send_terminal_text",
+		"upload_finish", "upload_cancel", "send_secret", "send_terminal_text", "pane_split",
 	} {
 		if !isAuditedWrite(action) {
 			t.Fatalf("%s is not audited", action)

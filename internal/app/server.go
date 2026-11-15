@@ -434,6 +434,13 @@ func validateExactPaneTarget(state *coordinator.State, inbound protocol.Inbound,
 	}
 	agent, ok := state.Agent(inbound.PaneID)
 	if !ok {
+		// A shell beside an agent is reached by its own terminal, with no agent session. Herdr
+		// never gives a terminal id to a second terminal, so it alone names the shell.
+		if shell, beside := state.TabPane(inbound.PaneID); beside &&
+			target.ServerSessionID == "primary" && target.TerminalID != "" && target.TerminalID == shell.TerminalID &&
+			target.AgentSessionID == "" {
+			return nil
+		}
 		apiErr := protocol.NewApiError(protocol.ErrorInvalidRequest, map[string]any{"field": "target"})
 		return &apiErr
 	}
@@ -945,7 +952,7 @@ func (s *Server) Run(ctx context.Context) error {
 			s.handleUploadFinish(client, inbound.RequestID, msg)
 		case "upload_cancel":
 			s.handleUploadCancel(client, inbound.RequestID, msg)
-		case "workspace_create", "workspace_rename", "workspace_reorder", "workspace_close",
+		case "workspace_create", "workspace_rename", "workspace_reorder", "workspace_close", "pane_split",
 			"worktree_list", "worktree_create", "worktree_open", "worktree_remove":
 			// The dispatcher signals admitted() as soon as it holds the
 			// topology ordering lock; the Herdr command itself must not
@@ -954,6 +961,8 @@ func (s *Server) Run(ctx context.Context) error {
 				switch action {
 				case "workspace_create":
 					return s.dispatcher.HandleWorkspaceCreate(handlerCtx, inbound.RequestID, inbound.Cwd, inbound.Label)
+				case "pane_split":
+					return s.dispatcher.HandlePaneSplit(handlerCtx, inbound.RequestID, inbound.PaneID)
 				case "workspace_rename":
 					return s.dispatcher.HandleWorkspaceRename(handlerCtx, inbound.RequestID, inbound.WorkspaceID, inbound.Label)
 				case "workspace_reorder":

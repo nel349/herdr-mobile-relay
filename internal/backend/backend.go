@@ -42,6 +42,7 @@ type Backend interface {
 	TabRename(ctx context.Context, tabID, label string) error
 	TabMove(ctx context.Context, tabID string, insertIndex int) error
 	PaneRun(ctx context.Context, paneID string, argv []string) error
+	PaneSplit(ctx context.Context, paneID, cwd string) (*herdr.Pane, error)
 	AgentGet(ctx context.Context, paneID string) (*herdr.AgentInfo, error)
 	PaneGet(ctx context.Context, paneID string) (*herdr.Pane, error)
 	PaneProcessInfoFresh(ctx context.Context, paneID string) (*herdr.PaneProcessInfo, error)

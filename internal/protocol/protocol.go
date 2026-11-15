@@ -131,6 +131,7 @@ var actionCatalog = map[string]ActionMetadata{
 	"list_slash_commands":        readAction("list_slash_commands"),
 	"navigate_question":          mutateAction("navigate_question", true, true),
 	"pane_applied":               readAction("pane_applied"),
+	"pane_split":                 mutateAction("pane_split", true, true),
 	"push_open_ref":              readAction("push_open_ref"),
 	"push_policy_get":            readAction("push_policy_get"),
 	"push_policy_set":            mutateAction("push_policy_set", false, false),

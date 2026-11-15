@@ -170,6 +170,9 @@ func (p *Poller) poll(ctx context.Context) {
 	}
 	hydrateWorkspaceCwds(workspaces, tabs, topologyPanes)
 	agents := p.agentsFromTopology(inv.Panes, tabs)
+	if paneErr == nil {
+		attachTabPanes(agents, topologyPanes)
+	}
 
 	if p.enrich != nil {
 		p.enrich(ctx, agents)
@@ -240,6 +243,24 @@ func (p *Poller) agentsFromTopology(panes []herdr.Pane, tabs []herdr.Tab) []*Age
 		})
 	}
 	return agents
+}
+
+// attachTabPanes gives each agent the terminals in its tab that run no agent, in Herdr's order.
+func attachTabPanes(agents []*AgentState, panes []herdr.Pane) {
+	isAgent := make(map[string]bool, len(agents))
+	for _, agent := range agents {
+		isAgent[agent.PaneID] = true
+	}
+	shells := make(map[string][]TabPane)
+	for _, pane := range panes {
+		if pane.ID == "" || pane.TabID == "" || isAgent[pane.ID] || pane.Agent != "" {
+			continue
+		}
+		shells[pane.TabID] = append(shells[pane.TabID], TabPane{PaneID: pane.ID, TerminalID: pane.TerminalID, Title: pane.TerminalTitle, Cwd: pane.Cwd})
+	}
+	for _, agent := range agents {
+		agent.TabPanes = shells[agent.TabID]
+	}
 }
 
 func hydrateWorkspaceCwds(workspaces []herdr.Workspace, tabs []herdr.Tab, panes []herdr.Pane) {
@@ -329,6 +350,7 @@ func (p *Poller) commitEventTopology(ctx context.Context, topology herdr.Topolog
 		return
 	}
 	agents := p.agentsFromTopology(inventory.Panes, topology.Tabs)
+	attachTabPanes(agents, topology.Panes)
 	if p.enrich != nil {
 		p.enrich(ctx, agents)
 	}

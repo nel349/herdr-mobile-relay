@@ -61,6 +61,16 @@ type AgentState struct {
 	StateRevision                int64                  `json:"pane_revision,omitempty"`
 	ScrollMaxOffset              int                    `json:"-"`
 	ForegroundCwd                string                 `json:"-"`
+	// TabPanes are the other terminals in the agent's tab: shells with no agent of their own.
+	TabPanes []TabPane `json:"tab_panes,omitempty"`
+}
+
+// TabPane is a terminal beside an agent, in the same tab.
+type TabPane struct {
+	PaneID     string `json:"pane_id"`
+	TerminalID string `json:"terminal_id"`
+	Title      string `json:"title"`
+	Cwd        string `json:"cwd"`
 }
 
 type TransitionCallback func(paneID, agent, project, status string, revision int64)
@@ -68,6 +78,8 @@ type TransitionCallback func(paneID, agent, project, status string, revision int
 type State struct {
 	mu                 sync.RWMutex
 	agents             map[string]*AgentState
+	// tabPanes are the shells beside an agent, which commands may reach like the agent itself.
+	tabPanes map[string]TabPane
 	workspaces         []herdr.Workspace
 	revision           map[string]int64
 	contentRev         map[string]int64
@@ -124,6 +136,7 @@ type InventorySnapshot struct {
 func NewState(logger *slog.Logger) *State {
 	return &State{
 		agents:             make(map[string]*AgentState),
+		tabPanes:           make(map[string]TabPane),
 		revision:           make(map[string]int64),
 		contentRev:         make(map[string]int64),
 		attentionRev:       make(map[string]int64),
@@ -312,14 +325,24 @@ func (s *State) PaneSession(paneID string) (int64, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	_, active := s.agents[paneID]
-	return s.generation[paneID], active
+	_, beside := s.tabPanes[paneID]
+	return s.generation[paneID], active || beside
+}
+
+// TabPane is the shell beside an agent with this pane id, when the last look listed one.
+func (s *State) TabPane(paneID string) (TabPane, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pane, ok := s.tabPanes[paneID]
+	return pane, ok
 }
 
 func (s *State) PaneSessionCurrent(paneID string, generation uint64) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	_, active := s.agents[paneID]
-	return active && uint64(s.generation[paneID]) == generation
+	_, beside := s.tabPanes[paneID]
+	return (active || beside) && uint64(s.generation[paneID]) == generation
 }
 
 func (s *State) BumpGeneration(paneID string) {
@@ -491,6 +514,14 @@ func (s *State) commitInventoryLocked(agents []*AgentState, baseRev int64) {
 	s.inventoryMessage = ""
 	s.lastAttemptAt = time.Now().UTC()
 	s.lastSuccessAt = s.lastAttemptAt
+
+	tabPanes := make(map[string]TabPane)
+	for _, agent := range agents {
+		for _, pane := range agent.TabPanes {
+			tabPanes[pane.PaneID] = pane
+		}
+	}
+	s.tabPanes = tabPanes
 
 	seen := make(map[string]bool, len(agents))
 	triageDirty := false

@@ -1213,7 +1213,10 @@ func (d *Dispatcher) HandleReadPane(ctx context.Context, message map[string]any)
 	if paneID == "" {
 		return map[string]any{"type": "pane_content", "pane_id": "", "content": "", "format": "text"}
 	}
-	d.handleAcknowledge(stringValue(message, "request_id"), paneID)
+	// Reading an agent's screen marks what it finished as seen; a shell beside it has nothing to mark.
+	if _, beside := d.state.TabPane(paneID); !beside {
+		d.handleAcknowledge(stringValue(message, "request_id"), paneID)
+	}
 	lines := intValue(message["lines"], 30)
 	if lines < 1 {
 		lines = 1

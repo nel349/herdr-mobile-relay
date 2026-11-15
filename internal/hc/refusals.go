@@ -22,6 +22,10 @@ func (c *Client) AgentGet(context.Context, string) (*herdr.AgentInfo, error) {
 	return nil, unsupported()
 }
 
+func (c *Client) PaneSplit(context.Context, string, string) (*herdr.Pane, error) {
+	return nil, unsupported()
+}
+
 func (c *Client) TabCreate(context.Context, string, string, string) (*herdr.CreateResult, error) {
 	return nil, unsupported()
 }

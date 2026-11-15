@@ -238,6 +238,8 @@ type Pane struct {
 		MaxOffsetFromBottom int `json:"max_offset_from_bottom"`
 	} `json:"scroll"`
 	ForegroundCwd string `json:"foreground_cwd"`
+	// TerminalTitle is the title the pane's program set, without its status mark.
+	TerminalTitle string `json:"terminal_title_stripped"`
 	Session       string `json:"-"`
 	SessionRaw    struct {
 		Value string `json:"value"`
@@ -610,6 +612,24 @@ func (c *Client) TabMove(ctx context.Context, tabID string, insertIndex int) err
 	}
 	c.noteFeatureSupportedAt(epoch, FeatureTabMove, "operation_succeeded")
 	return nil
+}
+
+// PaneSplit opens a shell beside paneID, in cwd, leaving the laptop's focus where it is.
+func (c *Client) PaneSplit(ctx context.Context, paneID, cwd string) (*Pane, error) {
+	var result struct {
+		Pane *Pane `json:"pane"`
+	}
+	params := map[string]any{"target_pane_id": paneID, "direction": "right", "focus": false}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	if err := c.api.requestResult(ctx, "pane.split", params, "pane_info", &result); err != nil {
+		return nil, fmt.Errorf("herdr pane split: %w", err)
+	}
+	if result.Pane == nil || result.Pane.ID == "" {
+		return nil, errors.New("herdr pane split: pane.split response has no pane")
+	}
+	return result.Pane, nil
 }
 
 func (c *Client) PaneRun(ctx context.Context, paneID string, argv []string) error {
