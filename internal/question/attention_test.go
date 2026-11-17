@@ -1139,6 +1139,18 @@ func TestClassifyCapturedClaudeQuestionLayouts(t *testing.T) {
 			selected:         []bool{false, false},
 			firstDescription: "Pick this one to finish the capture.",
 		},
+		{
+			// midnight-city-2, 16 Nov 2026: with more tasks in progress than the panel lists, its
+			// last line counts those first, and the question never reached the phone.
+			name:             "named session with task panel counting tasks in progress",
+			fixture:          "claude-named-session-task-panel-in-progress.ansi",
+			kind:             "single_select",
+			question:         "Capture for the relay fix: which answer should this test pick? Please answer at the laptop.",
+			submitLabel:      "Submit",
+			options:          []string{"First choice", "Second choice"},
+			selected:         []bool{false, false},
+			firstDescription: "Pick this one to finish the capture.",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1188,6 +1200,7 @@ func TestCapturedClaudeControlsFollowedByNewPromptAreChat(t *testing.T) {
 		"claude-single-approval.ansi",
 		"claude-plan-submit-answers.ansi",
 		"claude-named-session-task-panel.ansi",
+		"claude-named-session-task-panel-in-progress.ansi",
 	} {
 		content := attentionFixture(t, fixture) +
 			"\n\n⏺ The request was handled.\n✻ Worked for 1s\n\n❯\n"

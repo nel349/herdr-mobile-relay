@@ -104,8 +104,10 @@ var (
 	responsePrefixPattern = regexp.MustCompile(`^\s*[•●]\s+`)
 
 	claudeSessionRulePattern = regexp.MustCompile(`^─{3,} \S.* ─$`)
-	claudeTaskPanelPattern   = regexp.MustCompile(
-		`^(?:\d+ tasks? \(\d+ done, (?:\d+ in progress, )?\d+ open\)|[◻◼✔] \S.*|… \+\d+ pending(?:, \d+ completed)?)$`,
+	// The panel's last line counts what it does not list, in progress first when there is more of
+	// it than shown: "… +16 pending, 124 completed" or "… +5 in progress, 21 pending, 61 completed".
+	claudeTaskPanelPattern = regexp.MustCompile(
+		`^(?:\d+ tasks? \(\d+ done, (?:\d+ in progress, )?\d+ open\)|[◻◼✔] \S.*|… \+\d+ (?:in progress|pending|completed)(?:, \d+ (?:in progress|pending|completed))*)$`,
 	)
 )
 
