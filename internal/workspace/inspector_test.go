@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,5 +158,86 @@ func TestGitStatusReportsConfiguredUpstreamDistance(t *testing.T) {
 	status, err = GitStatusFor(context.Background(), root)
 	if err != nil || status.Ahead == nil || status.Behind == nil || *status.Ahead != 1 || *status.Behind != 0 {
 		t.Fatalf("ahead upstream status = %#v, %v", status, err)
+	}
+}
+
+// 18 Nov 2026: tech-moderator's tree stopped at its 4000 entries inside the first big folders, and
+// seven of its twenty-seven top-level entries never reached the phone.
+func TestWorkspaceTreeListsEveryLevelBeforeGoingDeeper(t *testing.T) {
+	root := t.TempDir()
+	for index := range maxTreeEntries {
+		writeTestFile(t, filepath.Join(root, "a-big", "deep", fmt.Sprintf("f%05d.txt", index)), "x")
+	}
+	writeTestFile(t, filepath.Join(root, "z-last.txt"), "x")
+	writeTestFile(t, filepath.Join(root, "m-folder", "inside.txt"), "x")
+
+	tree, err := TreeFor(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tree.Truncated || len(tree.Entries) != maxTreeEntries {
+		t.Fatalf("truncated = %v, entries = %d; want the limit reached", tree.Truncated, len(tree.Entries))
+	}
+	paths := map[string]bool{}
+	for _, entry := range tree.Entries {
+		paths[entry.Path] = true
+	}
+	for _, want := range []string{"a-big", "m-folder", "z-last.txt", "a-big/deep", "m-folder/inside.txt"} {
+		if !paths[want] {
+			t.Errorf("tree is missing %q, which sits above the folder that ran past the limit", want)
+		}
+	}
+}
+
+func TestWorkspaceFolderListsOneFolderWhole(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "src", "b.ts"), "x")
+	writeTestFile(t, filepath.Join(root, "src", "A.ts"), "x")
+	writeTestFile(t, filepath.Join(root, "src", "lib", "deep.ts"), "x")
+	writeTestFile(t, filepath.Join(root, "src", "node_modules", "pkg", "index.js"), "x")
+	writeTestFile(t, filepath.Join(root, "top.md"), "x")
+	if err := os.Symlink(filepath.Join(root, "src"), filepath.Join(root, "src", "loop")); err != nil {
+		t.Fatal(err)
+	}
+
+	folder, err := FolderFor(root, "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, entry := range folder.Entries {
+		got = append(got, entry.Path+":"+entry.Kind)
+	}
+	want := "src/lib:directory src/A.ts:file src/b.ts:file"
+	if strings.Join(got, " ") != want || folder.Truncated {
+		t.Fatalf("folder src = %q (truncated %v), want %q", strings.Join(got, " "), folder.Truncated, want)
+	}
+
+	top, err := FolderFor(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(top.Entries) != 2 || top.Entries[0].Path != "src" || top.Entries[1].Path != "top.md" {
+		t.Fatalf("top folder = %+v", top.Entries)
+	}
+
+	for _, refused := range []string{"../", "..", "/etc", "src/../..", "top.md", "src/loop", "src/node_modules", "missing"} {
+		if _, err := FolderFor(root, refused); err == nil {
+			t.Errorf("FolderFor(%q) listed something outside what the tree shows", refused)
+		}
+	}
+}
+
+func TestWorkspaceFolderStopsAtTheLimit(t *testing.T) {
+	root := t.TempDir()
+	for index := range maxTreeEntries + 1 {
+		writeTestFile(t, filepath.Join(root, "many", fmt.Sprintf("f%05d.txt", index)), "x")
+	}
+	folder, err := FolderFor(root, "many")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !folder.Truncated || len(folder.Entries) != maxTreeEntries {
+		t.Fatalf("truncated = %v, entries = %d", folder.Truncated, len(folder.Entries))
 	}
 }

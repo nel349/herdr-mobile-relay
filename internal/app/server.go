@@ -95,12 +95,14 @@ type piSessionIdentity struct {
 type Server struct {
 	piSessionsMu sync.Mutex
 	piSessions   map[string]piSessionIdentity
-	cfg          *config.Config
-	version      string
-	revision     string
-	hostname     string
-	home         string
-	logger       *slog.Logger
+	// claudeSessions puts right the conversation herdr reports for a Claude pane after a /resume.
+	claudeSessions *claudeSessions
+	cfg            *config.Config
+	version        string
+	revision       string
+	hostname       string
+	home           string
+	logger         *slog.Logger
 
 	state          *coordinator.State
 	hub            *transport.Hub
@@ -1088,7 +1090,7 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			catalog = fitSlashCommandCatalog(slashcmd.Revise(catalog), requestID, "list_slash_commands", paneID)
 			s.sendCommandResult(client, requestID, "list_slash_commands", true, "completed", "", paneID, catalog)
-		case "workspace_tree", "workspace_file", "workspace_git_status", "workspace_git_diff":
+		case "workspace_tree", "workspace_folder", "workspace_file", "local_file", "workspace_git_status", "workspace_git_diff":
 			requestID := inbound.RequestID
 			paneID := inbound.PaneID
 			agent, exists := s.state.Agent(paneID)
@@ -1103,8 +1105,13 @@ func (s *Server) Run(ctx context.Context) error {
 			switch inbound.Type {
 			case "workspace_tree":
 				data, inspectErr = workspace.TreeFor(cwd)
+			case "workspace_folder":
+				data, inspectErr = workspace.FolderFor(cwd, inbound.Path)
 			case "workspace_file":
 				data, inspectErr = workspace.ReadFile(cwd, inbound.Path)
+			case "local_file":
+				home, _ := os.UserHomeDir()
+				data, inspectErr = workspace.LocalFile(cwd, inbound.Path, home)
 			case "workspace_git_status":
 				data, inspectErr = workspace.GitStatusFor(client.Context(), cwd)
 			case "workspace_git_diff":
@@ -1343,10 +1350,19 @@ func (s *Server) Run(ctx context.Context) error {
 
 	s.setInventoryPublisher(ctx)
 
+	if home, err := os.UserHomeDir(); err == nil {
+		s.claudeSessions = newClaudeSessions(s.herdrC, processStartTime, agentroots.Claude(home))
+		s.claudeSessions.noticed = func(pane, herdrSaid, claudeSays string) {
+			s.logger.Info("claude pane is on another conversation than herdr reports", "pane_id", pane, "herdr", herdrSaid, "claude", claudeSays)
+		}
+	}
 	s.poller.SetEnrich(func(ctx context.Context, agents []*coordinator.AgentState) {
 		s.enrichPiSessions(ctx, agents)
 		s.enrichRegistrySessions(ctx, agents)
 		s.enrichKimiSessions(ctx, agents)
+		if s.claudeSessions != nil {
+			s.claudeSessions.apply(ctx, agents)
+		}
 		for _, a := range agents {
 			s.resolveAgentSessionName(a)
 			if a.Status != "blocked" {

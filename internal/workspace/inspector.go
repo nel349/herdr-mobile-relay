@@ -145,6 +145,10 @@ func (r *rootContext) regularFile(path string) (*os.File, fs.FileInfo, error) {
 	return file, opened, nil
 }
 
+// TreeFor lists the workspace level by level, up to maxTreeEntries: every entry at the top, then
+// every entry one folder down, and so on, so a large folder runs out the limit only below the levels
+// already listed (18 Nov 2026: a depth-first walk spent it in the first folders, and seven of
+// tech-moderator's twenty-seven top-level entries were never listed).
 func TreeFor(workspace string) (Tree, error) {
 	root, err := openWorkspace(workspace)
 	if err != nil {
@@ -152,49 +156,90 @@ func TreeFor(workspace string) (Tree, error) {
 	}
 	defer root.Close()
 
-	entries := make([]TreeEntry, 0, 256)
-	truncated := false
-	err = fs.WalkDir(root.root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if path == "." {
-				return walkErr
-			}
-			return nil
-		}
-		if path == "." {
-			return nil
-		}
-		name := entry.Name()
-		if entry.IsDir() && ignoredDirectories[name] {
-			return fs.SkipDir
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if len(entries) >= maxTreeEntries {
-			truncated = true
-			return fs.SkipAll
-		}
-		kind := "file"
-		var size int64
-		if entry.IsDir() {
-			kind = "directory"
-		} else {
-			info, infoErr := entry.Info()
-			if infoErr != nil || !info.Mode().IsRegular() {
-				return nil
-			}
-			size = info.Size()
-		}
-		entries = append(entries, TreeEntry{Path: filepath.ToSlash(path), Name: name, Kind: kind, Size: size})
-		return nil
-	})
+	fsys := root.root.FS()
+	entries, truncated, err := listFolder(fsys, ".", make([]TreeEntry, 0, 256), maxTreeEntries)
 	if err != nil {
 		return Tree{}, publicError("Workspace tree could not be read")
 	}
+	// Each folder listed is read in turn after the level it sits on; one that cannot be read is
+	// left empty rather than failing the tree.
+	for next := 0; next < len(entries) && !truncated; next++ {
+		if entries[next].Kind != "directory" {
+			continue
+		}
+		entries, truncated, _ = listFolder(fsys, entries[next].Path, entries, maxTreeEntries)
+	}
+	sortTree(entries)
+	return Tree{Root: root.path, Entries: entries, Truncated: truncated}, nil
+}
+
+// FolderFor lists what sits directly in one folder of the workspace ("" for the top), whole up to
+// maxTreeEntries, so a folder opened on the phone is never missing what a cut tree left out. It
+// opens only what the tree shows: no symlinked folder and no generated one such as node_modules.
+func FolderFor(workspace, folder string) (Tree, error) {
+	root, err := openWorkspace(workspace)
+	if err != nil {
+		return Tree{}, err
+	}
+	defer root.Close()
+	dir := "."
+	if folder = filepath.ToSlash(strings.TrimSpace(folder)); folder != "" && folder != "." {
+		if dir, err = safePath(folder); err != nil {
+			return Tree{}, err
+		}
+		for _, part := range strings.Split(dir, "/") {
+			if ignoredDirectories[part] {
+				return Tree{}, publicError("Workspace folder is not shown")
+			}
+		}
+		info, statErr := root.root.Lstat(dir)
+		if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return Tree{}, publicError("Workspace folder was not found")
+		}
+	}
+	entries, truncated, err := listFolder(root.root.FS(), dir, make([]TreeEntry, 0, 64), maxTreeEntries)
+	if err != nil {
+		return Tree{}, publicError("Workspace folder could not be read")
+	}
+	sortTree(entries)
+	return Tree{Root: root.path, Entries: entries, Truncated: truncated}, nil
+}
+
+// listFolder appends what sits directly in dir to entries, as the tree shows it, until entries
+// holds limit; it says whether it stopped there with more left.
+func listFolder(fsys fs.FS, dir string, entries []TreeEntry, limit int) ([]TreeEntry, bool, error) {
+	found, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return entries, false, err
+	}
+	for _, entry := range found {
+		name := entry.Name()
+		if entry.Type()&os.ModeSymlink != 0 || (entry.IsDir() && ignoredDirectories[name]) {
+			continue
+		}
+		if len(entries) >= limit {
+			return entries, true, nil
+		}
+		kind := "directory"
+		var size int64
+		if !entry.IsDir() {
+			info, infoErr := entry.Info()
+			if infoErr != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			kind, size = "file", info.Size()
+		}
+		path := name
+		if dir != "." {
+			path = dir + "/" + name
+		}
+		entries = append(entries, TreeEntry{Path: path, Name: name, Kind: kind, Size: size})
+	}
+	return entries, false, nil
+}
+
+// sortTree puts each folder's entries together, folders first, then by name.
+func sortTree(entries []TreeEntry) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		leftParent, rightParent := filepath.Dir(entries[i].Path), filepath.Dir(entries[j].Path)
 		if leftParent != rightParent {
@@ -205,7 +250,6 @@ func TreeFor(workspace string) (Tree, error) {
 		}
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	return Tree{Root: root.path, Entries: entries, Truncated: truncated}, nil
 }
 
 func ReadFile(workspace, path string) (File, error) {
@@ -223,7 +267,11 @@ func ReadFile(workspace, path string) (File, error) {
 		return File{}, err
 	}
 	defer file.Close()
+	return preview(file, info, path)
+}
 
+// preview reads an opened file for the phone within the limits: text whole, a picture as data.
+func preview(file *os.File, info fs.FileInfo, path string) (File, error) {
 	extensionType := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
 	limit := int64(maxTextBytes)
 	kind := "text"

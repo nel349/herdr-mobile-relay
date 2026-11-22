@@ -505,6 +505,8 @@ func TestClaudeConversationHidesHarnessGeneratedUserRows(t *testing.T) {
 	writeRows(t, path,
 		user("u1", nil, "real question"),
 		user("u2", map[string]any{"isMeta": true}, []any{map[string]any{"type": "text", "text": "Base directory for this skill: /x\n\n# Skill body"}}),
+		// Another session's message is not the harness's: it is shown, as from that session
+		// (claude_peer_test.go has its shape), between the person's turns.
 		user("u3", map[string]any{"isMeta": true}, "Another Claude session sent a message:\n<cross-session-message>hi</cross-session-message>"),
 		user("u4", map[string]any{"isCompactSummary": true}, "This session is being continued from a previous conversation..."),
 		user("u5", nil, "<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>5m check</command-args>"),
@@ -535,7 +537,7 @@ func TestClaudeConversationHidesHarnessGeneratedUserRows(t *testing.T) {
 		got = append(got, entry.Text)
 	}
 	want := []string{
-		"real question", "/loop 5m check",
+		"real question", "hi", "/loop 5m check",
 		"[Request interrupted by user]",
 		"! ls",
 		"<bash-stdout>x</bash-stdout> explain this <bash-stderr></bash-stderr>",

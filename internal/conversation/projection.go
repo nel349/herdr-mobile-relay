@@ -83,6 +83,12 @@ func projectJSONLRecord(agent, revision string, record JSONLRecord) (projectionR
 }
 
 func prepareJSONLEntry(agent string, record map[string]any, calls []ToolActivity) *Entry {
+	if claudeFamily(agent) && len(calls) == 0 {
+		if peer, ok := claudePeer(record); ok {
+			text, truncated := clampText(sanitizeText(peer.text), maxEntryBytes)
+			return &Entry{Kind: peerKind, From: peer.from, Timestamp: stringValue(record["timestamp"]), Role: "user", Text: text, Truncated: truncated}
+		}
+	}
 	role, timestamp, body := visibleRecord(agent, record)
 	body = sanitizeText(body)
 	if role == "" && len(calls) > 0 {

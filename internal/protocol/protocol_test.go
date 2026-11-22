@@ -241,6 +241,8 @@ func TestActionClassificationFailsClosed(t *testing.T) {
 		{operation: "submit_prompt", class: ActionMutating, coordinated: true, audited: true},
 		{operation: "copy_agent_response", class: ActionMutating},
 		{operation: "workspace_tree", class: ActionReadOnly},
+		{operation: "workspace_folder", class: ActionReadOnly},
+		{operation: "local_file", class: ActionReadOnly},
 		{operation: "list_directories", class: ActionReadOnly},
 		{operation: "create_directory", class: ActionMutating, audited: true},
 	}

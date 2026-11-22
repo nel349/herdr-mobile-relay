@@ -24,6 +24,8 @@
     "pane_size_opt_in",
     "pane_size_opt_in_rows",
     "workspace_inspection",
+    "workspace_folder",
+    "local_file",
     "semantic_input",
     "manual_terminal_input",
     "secret_input",

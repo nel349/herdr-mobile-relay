@@ -57,7 +57,10 @@ type ToolActivity struct {
 }
 
 type Entry struct {
-	Kind      string         `json:"kind,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	// From names the Claude session that sent this message, for kind "peer": another session's
+	// message is the session's input, as the person's is, but not the person's words.
+	From      string         `json:"from,omitempty"`
 	ID        string         `json:"id"`
 	Timestamp string         `json:"timestamp,omitempty"`
 	Role      string         `json:"role"`

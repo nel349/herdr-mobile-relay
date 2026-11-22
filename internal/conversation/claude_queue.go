@@ -82,7 +82,7 @@ func claudeQueueWaiting(stretch io.Reader, startsMidLine bool) []Entry {
 			}
 		case "remove":
 			for index, item := range queue {
-				if item.content == record.Content {
+				if claudeQueueKey(item.content) == claudeQueueKey(record.Content) {
 					queue = append(queue[:index], queue[index+1:]...)
 					break
 				}
@@ -94,16 +94,23 @@ func claudeQueueWaiting(stretch io.Reader, startsMidLine bool) []Entry {
 	entries := make([]Entry, 0, len(queue))
 	for _, item := range queue {
 		trimmed := strings.TrimSpace(item.content)
-		// Messages from agents and tasks wait in the same queue; only a person's are shown.
+		// Subagents' reports and tasks wait in the same queue, and stay hidden.
 		if strings.HasPrefix(trimmed, "<agent-message") {
+			continue
+		}
+		digest := sha256.Sum256([]byte("queued\x00" + item.timestamp + "\x00" + item.content))
+		id := "queued-" + hex.EncodeToString(digest[:12])
+		// Another session's message waits here too, as its tag: shown as that session's.
+		if peer, ok := claudePeerFromTag(item.content); ok {
+			text, truncated := clampText(sanitizeText(peer.text), maxEntryBytes)
+			entries = append(entries, Entry{ID: id, Kind: peerKind, From: peer.from, Timestamp: item.timestamp, Role: "user", Text: text, Truncated: truncated})
 			continue
 		}
 		text := humanClaudeText(item.content)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		digest := sha256.Sum256([]byte("queued\x00" + item.timestamp + "\x00" + item.content))
-		entries = append(entries, Entry{ID: "queued-" + hex.EncodeToString(digest[:12]), Timestamp: item.timestamp, Role: "user", Text: text})
+		entries = append(entries, Entry{ID: id, Timestamp: item.timestamp, Role: "user", Text: text})
 	}
 	return entries
 }
