@@ -1090,7 +1090,7 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			catalog = fitSlashCommandCatalog(slashcmd.Revise(catalog), requestID, "list_slash_commands", paneID)
 			s.sendCommandResult(client, requestID, "list_slash_commands", true, "completed", "", paneID, catalog)
-		case "workspace_tree", "workspace_folder", "workspace_file", "local_file", "workspace_git_status", "workspace_git_diff":
+		case "workspace_tree", "workspace_folder", "workspace_file", "workspace_file_part", "local_file", "local_file_part", "workspace_git_status", "workspace_git_diff":
 			requestID := inbound.RequestID
 			paneID := inbound.PaneID
 			agent, exists := s.state.Agent(paneID)
@@ -1109,9 +1109,14 @@ func (s *Server) Run(ctx context.Context) error {
 				data, inspectErr = workspace.FolderFor(cwd, inbound.Path)
 			case "workspace_file":
 				data, inspectErr = workspace.ReadFile(cwd, inbound.Path)
+			case "workspace_file_part":
+				data, inspectErr = workspace.ReadFilePart(cwd, inbound.Path, inbound.Offset, inbound.Length)
 			case "local_file":
 				home, _ := os.UserHomeDir()
 				data, inspectErr = workspace.LocalFile(cwd, inbound.Path, home)
+			case "local_file_part":
+				home, _ := os.UserHomeDir()
+				data, inspectErr = workspace.LocalFilePart(cwd, inbound.Path, home, inbound.Offset, inbound.Length)
 			case "workspace_git_status":
 				data, inspectErr = workspace.GitStatusFor(client.Context(), cwd)
 			case "workspace_git_diff":

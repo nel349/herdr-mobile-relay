@@ -1473,6 +1473,69 @@ func TestApprovalFingerprintBindsPromptCommandAndOrderedOptions(t *testing.T) {
 	}
 }
 
+// Whistle gate, 23 Nov 2026: Claude Code 2.1.330 writes a run of questions to its
+// record only once they are answered, so the screen alone is read. Beside previews it
+// draws each option's preview in a box to the right and no row to type your own
+// answer: the box is not part of the labels, the focused option carries the preview,
+// and the last option stays an option.
+func TestClaudePreviewsReadFromTheScreenAlone(t *testing.T) {
+	got := Classify(attentionFixture(t, "claude-previews-screen-only.ansi"), "claude")
+	if got.Kind != AttentionQuestion || got.Interaction == nil {
+		t.Fatalf("classification = %+v", got)
+	}
+	interaction := got.Interaction
+	labels := []string{}
+	for _, option := range interaction.Options {
+		labels = append(labels, option.Label)
+	}
+	if strings.Join(labels, "|") != "Pill|Band|Header" {
+		t.Fatalf("labels = %q", labels)
+	}
+	if !interaction.Other.Hidden {
+		t.Fatalf("beside previews there is no own answer: %+v", interaction.Other)
+	}
+	if interaction.Options[0].Preview != "( working )" || interaction.Options[1].Preview != "" {
+		t.Fatalf("the focused option should carry the preview shown: %+v", interaction.Options)
+	}
+	if interaction.Question != "Which working line?" || interaction.SubmitLabel != "Next" || interaction.Focus.Index != 0 {
+		t.Fatalf("interaction = %+v", interaction)
+	}
+}
+
+// Whistle gate, 23 Nov 2026: in a pane narrowed by a shell beside it, the footer under
+// a question wraps onto a second line ("questions · Esc to cancel"), and a named session's
+// rule follows. The question is still the question.
+func TestClaudeQuestionWithAWrappedFooterIsAQuestion(t *testing.T) {
+	got := Classify(attentionFixture(t, "claude-previews-narrow-named.ansi"), "claude")
+	if got.Kind != AttentionQuestion || got.Interaction == nil {
+		t.Fatalf("classification = %+v", got)
+	}
+	labels := []string{}
+	for _, option := range got.Interaction.Options {
+		labels = append(labels, option.Label)
+	}
+	if got.Interaction.Question != "Which working line?" || strings.Join(labels, "|") != "Pill|Band|Header" {
+		t.Fatalf("interaction = %+v", got.Interaction)
+	}
+}
+
+// Whistle gate, 23 Nov 2026: a session given a name (claude -n, or /rename) draws
+// the name into the rule under its dialog. That rule was taken for output newer
+// than the menu, so an approval in a named session never reached the phone.
+func TestClaudeNamedSessionApprovalIsAnApproval(t *testing.T) {
+	got := Classify(attentionFixture(t, "claude-named-session-approval.ansi"), "claude")
+	if got.Kind != AttentionApproval {
+		t.Fatalf("kind = %v, want approval: %+v", got.Kind, got)
+	}
+	want := []string{"Yes", "Yes, and always allow access to /Users/person/Development/whistle/App/build/gate-session from this project", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"}
+	if strings.Join(got.Options, "|") != strings.Join(want, "|") {
+		t.Fatalf("options = %q, want %q", got.Options, want)
+	}
+	if got.Command != "Bash command" || !strings.Contains(got.Prompt, "touch approved-2.txt") {
+		t.Fatalf("command = %q, prompt = %q", got.Command, got.Prompt)
+	}
+}
+
 // Claude Code's "Read file" dialog, captured twice from a live pane four
 // seconds apart. The only difference is the blinking "⏺" on the tool line
 // above the dialog. The approval must read as the read, not as the user's

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,31 +23,52 @@ var refusedNames = map[string]bool{".credentials.json": true, ".netrc": true, ".
 // each folder above it up to home. Read only, regular files only, the same limits as a workspace
 // file, and nothing in a place that holds keys or logins.
 func LocalFile(workspace, said, home string) (File, error) {
-	path, err := locate(workspace, said, home)
+	root, file, info, path, err := openLocal(workspace, said, home)
 	if err != nil {
 		return File{}, err
 	}
+	defer root.Close()
+	defer file.Close()
+	return preview(file, info, path)
+}
+
+// LocalFilePart reads one part of a video a reply names, with the same refusals as LocalFile.
+func LocalFilePart(workspace, said, home string, offset int64, length int) (FilePart, error) {
+	root, file, info, path, err := openLocal(workspace, said, home)
+	if err != nil {
+		return FilePart{}, err
+	}
+	defer root.Close()
+	defer file.Close()
+	return part(file, info, path, offset, length)
+}
+
+// openLocal opens the file a reply names, refusing places that hold keys, before and after links.
+func openLocal(workspace, said, home string) (*rootContext, *os.File, fs.FileInfo, string, error) {
+	path, err := locate(workspace, said, home)
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
 	if refused(path, home) {
-		return File{}, publicError("Local file is not shared")
+		return nil, nil, nil, "", publicError("Local file is not shared")
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return File{}, publicError("Local file was not found")
+		return nil, nil, nil, "", publicError("Local file was not found")
 	}
 	if refused(real, home) {
-		return File{}, publicError("Local file is not shared")
+		return nil, nil, nil, "", publicError("Local file is not shared")
 	}
 	root, err := openWorkspace(filepath.Dir(path))
 	if err != nil {
-		return File{}, publicError("Local file was not found")
+		return nil, nil, nil, "", publicError("Local file was not found")
 	}
-	defer root.Close()
 	file, info, err := root.regularFile(filepath.Base(path))
 	if err != nil {
-		return File{}, err
+		root.Close()
+		return nil, nil, nil, "", err
 	}
-	defer file.Close()
-	return preview(file, info, path)
+	return root, file, info, path, nil
 }
 
 // locate finds the file a reply names: the first candidate that exists.

@@ -668,3 +668,53 @@ func TestClaudeConversationUnwrapsPastedMessages(t *testing.T) {
 		t.Fatalf("second message = %q, want the words around the paste kept", got)
 	}
 }
+
+// AFL, 23 Nov 2026: a session started in ~/Development/feint kept running after the folder
+// was renamed afl. Herdr reports the new folder; Claude Code keeps writing the record under
+// the old one's project, so the phone showed no messages. The id is the session's own, so
+// the record is found by it wherever it is.
+func TestClaudeConversationFollowsARenamedFolder(t *testing.T) {
+	reader, home := testReader(t)
+	projects := filepath.Join(home, ".claude", "projects")
+	writeRows(t, filepath.Join(projects, "-work-feint", testSessionID+".jsonl"),
+		map[string]any{"type": "assistant", "uuid": "a", "cwd": "/work/feint", "message": map[string]any{"content": "said before and after the rename"}},
+		map[string]any{"type": "system", "subtype": "turn_duration", "uuid": "b", "cwd": "/work/afl"})
+	// A record under another project that never names this folder is someone else's.
+	writeRows(t, filepath.Join(projects, "-work-other", "223e4567-e89b-12d3-a456-426614174000.jsonl"),
+		map[string]any{"type": "assistant", "uuid": "c", "cwd": "/work/other", "message": map[string]any{"content": "not this one"}})
+	if got := reader.LocateWithProject("claude", ProjectContext{CWD: "/work/afl"}, "223e4567-e89b-12d3-a456-426614174000"); got.Path != "" {
+		t.Fatalf("a record that never names the folder was taken: %q", got.Path)
+	}
+
+	page, err := reader.ReadFor("claude", "/work/afl", testSessionID, "", 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Available || len(page.Entries) != 1 || page.Entries[0].Text != "said before and after the rename" {
+		t.Fatalf("page = %#v, want the record kept under the old folder", page)
+	}
+}
+
+// A session that moved into a folder under its pane's folder (cd world) writes that folder in its
+// newest entries; its record is still its own, and a folder that only starts with the same letters
+// is not.
+func TestClaudeConversationFollowsARenamedFolderIntoASubfolder(t *testing.T) {
+	reader, home := testReader(t)
+	projects := filepath.Join(home, ".claude", "projects")
+	writeRows(t, filepath.Join(projects, "-work-feint", testSessionID+".jsonl"),
+		map[string]any{"type": "assistant", "uuid": "a", "cwd": "/work/feint", "message": map[string]any{"content": "said before the rename"}},
+		map[string]any{"type": "system", "subtype": "turn_duration", "uuid": "b", "cwd": "/work/afl/world"})
+	writeRows(t, filepath.Join(projects, "-work-other", "223e4567-e89b-12d3-a456-426614174000.jsonl"),
+		map[string]any{"type": "assistant", "uuid": "c", "cwd": "/work/aflx", "message": map[string]any{"content": "not this one"}})
+	if got := reader.LocateWithProject("claude", ProjectContext{CWD: "/work/afl"}, "223e4567-e89b-12d3-a456-426614174000"); got.Path != "" {
+		t.Fatalf("a record naming a lookalike folder was taken: %q", got.Path)
+	}
+
+	page, err := reader.ReadFor("claude", "/work/afl", testSessionID, "", 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Available || len(page.Entries) != 1 || page.Entries[0].Text != "said before the rename" {
+		t.Fatalf("page = %#v, want the record whose newest entries name a folder under the pane's", page)
+	}
+}

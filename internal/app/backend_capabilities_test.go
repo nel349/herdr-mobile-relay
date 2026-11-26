@@ -31,7 +31,7 @@ func TestTUIBackendCapabilities(t *testing.T) {
 		"pi_integration", "attention_classification", "clear_activities",
 		"directory_browser", "workspace_management", "worktree_management",
 		"self_update", "structured_questions", "slash_commands",
-		"conversation_history", "conversation_activity", "workspace_inspection", "workspace_folder", "local_file",
+		"conversation_history", "conversation_activity", "workspace_inspection", "workspace_folder", "local_file", "file_parts",
 		"semantic_input", "manual_terminal_input", "secret_input", "invitation_qr",
 		"tab_rename", "agent_launch", "workspace_rename", "workspace_reorder",
 	}

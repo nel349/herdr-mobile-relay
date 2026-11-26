@@ -367,7 +367,13 @@ func (r *Reader) locateWithProject(agent string, project ProjectContext, session
 		if !safeSessionID(sessionID) {
 			return Location{}
 		}
-		return findProjectSessionWithProject(r.claudeRoots(), project, sessionID+".jsonl", claudeProjectName)
+		if location := findProjectSessionWithProject(r.claudeRoots(), project, sessionID+".jsonl", claudeProjectName); location.Path != "" {
+			return location
+		}
+		// A session keeps writing under the project it started in: a folder renamed or moved
+		// while it ran leaves the record under the old name. It is taken from there only when
+		// its newest entries say they were written in the pane's folder.
+		return findSessionInAnyProject(r.claudeRoots(), sessionID+".jsonl", projectDirectoriesForContext(project))
 	case "qoder", "qodercli":
 		if !safeSessionID(sessionID) {
 			return Location{}
@@ -461,6 +467,65 @@ func findProjectSessionWithProject(roots []string, project ProjectContext, filen
 		}
 	}
 	return Location{}
+}
+
+// findSessionInAnyProject looks for a session's record in every project of the roots, and
+// takes it only when one project holds it and its newest entries name one of the folders, or a
+// folder under one.
+func findSessionInAnyProject(roots []string, filename string, folders []string) Location {
+	var found []Location
+	for _, root := range roots {
+		for _, projectDir := range projectDirectories(root, "", "") {
+			path := containedRegularFile(filepath.Join(projectDir, filename), root)
+			if path != "" && recordWrittenIn(path, folders) {
+				found = append(found, Location{Path: path, Root: root})
+			}
+		}
+	}
+	if len(found) != 1 {
+		return Location{}
+	}
+	return found[0]
+}
+
+// recordTail is how much of a record's end is read for the folder its entries were written in.
+const recordTail = 256 << 10
+
+func recordWrittenIn(path string, folders []string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	offset := info.Size() - recordTail
+	if offset < 0 {
+		offset = 0
+	}
+	tail := make([]byte, info.Size()-offset)
+	if _, err := file.ReadAt(tail, offset); err != nil && !errors.Is(err, io.EOF) {
+		return false
+	}
+	for _, folder := range folders {
+		folder = strings.TrimSpace(folder)
+		if folder == "" {
+			continue
+		}
+		quoted, err := json.Marshal(folder)
+		if err != nil {
+			continue
+		}
+		// The folder itself, or one under it: a session that ran cd writes that folder.
+		exact := append([]byte(`"cwd":`), quoted...)
+		under := append(append([]byte(`"cwd":`), quoted[:len(quoted)-1]...), '/')
+		if bytes.Contains(tail, exact) || bytes.Contains(tail, under) {
+			return true
+		}
+	}
+	return false
 }
 
 func projectDirectoriesForContext(project ProjectContext) []string {

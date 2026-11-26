@@ -64,7 +64,27 @@ type File struct {
 	Text      string `json:"text,omitempty"`
 	DataURL   string `json:"data_url,omitempty"`
 	Size      int64  `json:"size"`
+	// Modified is when the file last changed, in nanoseconds since 1970: a video read in parts
+	// is one file only while every part carries the same time and size.
+	Modified int64 `json:"modified,omitempty"`
 }
+
+// FilePart is one stretch of a video's bytes, base64 in Data.
+type FilePart struct {
+	Path      string `json:"path"`
+	MediaType string `json:"media_type"`
+	Size      int64  `json:"size"`
+	Modified  int64  `json:"modified"`
+	Offset    int64  `json:"offset"`
+	Data      string `json:"data"`
+}
+
+// MaxPartBytes is the most a part holds: base64 makes it a third bigger, and one message to the
+// phone stays well under the 4 MB a client's queue takes.
+const MaxPartBytes = 2 * 1024 * 1024
+
+// videoTypes are the videos the iPhone plays, by extension; the system's own table may lack them.
+var videoTypes = map[string]string{".mp4": "video/mp4", ".m4v": "video/x-m4v", ".mov": "video/quicktime"}
 
 type GitFile struct {
 	Path         string `json:"path"`
@@ -270,8 +290,56 @@ func ReadFile(workspace, path string) (File, error) {
 	return preview(file, info, path)
 }
 
+// ReadFilePart reads one part of a video in the workspace, from offset, at most length bytes.
+func ReadFilePart(workspace, path string, offset int64, length int) (FilePart, error) {
+	root, err := openWorkspace(workspace)
+	if err != nil {
+		return FilePart{}, err
+	}
+	defer root.Close()
+	path, err = safePath(path)
+	if err != nil {
+		return FilePart{}, err
+	}
+	file, info, err := root.regularFile(path)
+	if err != nil {
+		return FilePart{}, err
+	}
+	defer file.Close()
+	return part(file, info, path, offset, length)
+}
+
+// part reads a stretch of an opened video; any other file is refused, so the preview limits hold.
+func part(file *os.File, info fs.FileInfo, path string, offset int64, length int) (FilePart, error) {
+	video, ok := videoTypes[strings.ToLower(filepath.Ext(path))]
+	if !ok {
+		return FilePart{}, publicError("Only videos are read in parts")
+	}
+	if offset < 0 || offset >= info.Size() {
+		return FilePart{}, publicError("That part is outside the file")
+	}
+	if length <= 0 || length > MaxPartBytes {
+		length = MaxPartBytes
+	}
+	if left := info.Size() - offset; int64(length) > left {
+		length = int(left)
+	}
+	data := make([]byte, length)
+	read, err := file.ReadAt(data, offset)
+	if (err != nil && !errors.Is(err, io.EOF)) || read == 0 {
+		return FilePart{}, publicError("Workspace file could not be read")
+	}
+	return FilePart{
+		Path: path, MediaType: video, Size: info.Size(), Modified: info.ModTime().UnixNano(),
+		Offset: offset, Data: base64.StdEncoding.EncodeToString(data[:read]),
+	}, nil
+}
+
 // preview reads an opened file for the phone within the limits: text whole, a picture as data.
 func preview(file *os.File, info fs.FileInfo, path string) (File, error) {
+	if video, ok := videoTypes[strings.ToLower(filepath.Ext(path))]; ok {
+		return File{Path: path, MediaType: video, Kind: "video", Size: info.Size(), Modified: info.ModTime().UnixNano()}, nil
+	}
 	extensionType := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
 	limit := int64(maxTextBytes)
 	kind := "text"

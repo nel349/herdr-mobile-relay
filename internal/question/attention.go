@@ -786,6 +786,11 @@ func newerOutputAfterMenu(lines []string, lastMenuLine int, agent string) bool {
 		if isAgyAgent(agent) && agyStatusLinePattern.MatchString(line) {
 			continue
 		}
+		// A named Claude session ends the rule under its dialog with the name, and its
+		// task panel may follow, as under its input.
+		if strings.Contains(agent, "claude") && (claudeSessionRulePattern.MatchString(line) || claudeTaskPanelPattern.MatchString(line)) {
+			continue
+		}
 		if strings.Contains(agent, "qoder") && qoderApprovalTailLine(line) {
 			continue
 		}

@@ -175,8 +175,10 @@ var actionCatalog = map[string]ActionMetadata{
 	"workspace_close":            mutateAction("workspace_close", true, true),
 	"workspace_create":           mutateAction("workspace_create", true, true),
 	"workspace_file":             readAction("workspace_file"),
+	"workspace_file_part":        readAction("workspace_file_part"),
 	"workspace_folder":           readAction("workspace_folder"),
 	"local_file":                 readAction("local_file"),
+	"local_file_part":            readAction("local_file_part"),
 	"attachment_file":            readAction("attachment_file"),
 	"workspace_git_diff":         readAction("workspace_git_diff"),
 	"workspace_git_status":       readAction("workspace_git_status"),
@@ -243,6 +245,8 @@ type Inbound struct {
 	Immediate            bool            `json:"immediate,omitempty"`
 	Format               string          `json:"format,omitempty"`
 	Path                 string          `json:"path,omitempty"`
+	Offset               int64           `json:"offset,omitempty"`
+	Length               int             `json:"length,omitempty"`
 	Filename             string          `json:"filename,omitempty"`
 	MIME                 string          `json:"mime,omitempty"`
 	Data                 string          `json:"data,omitempty"`
@@ -544,5 +548,7 @@ var Capabilities = []string{
 	"workspace_folder",
 	// One file a reply names, wherever it is on the laptop, places holding keys refused (19 Nov 2026).
 	"local_file",
+	// A video, workspace or local, read in parts the phone puts together (25 Nov 2026).
+	"file_parts",
 	"invitation_qr",
 }

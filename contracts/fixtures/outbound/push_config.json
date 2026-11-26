@@ -26,6 +26,7 @@
     "workspace_inspection",
     "workspace_folder",
     "local_file",
+    "file_parts",
     "semantic_input",
     "manual_terminal_input",
     "secret_input",

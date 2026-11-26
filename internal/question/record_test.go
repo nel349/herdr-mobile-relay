@@ -38,9 +38,14 @@ func labels(options []Option) []string {
 
 func TestRecordGivesAQuestionWithPreviewsItsWords(t *testing.T) {
 	screen := recordFixture(t, "run-1-previews.ansi")
-	// The screen alone gets it wrong: this is what reached the phone on 13 Nov.
-	if alone := Parse(screen, "claude"); alone != nil && slices.Equal(labels(alone.Options), []string{"Pill", "Band", "Header"}) {
-		t.Fatalf("expected the screen alone to misread the preview layout, got %+v", alone.Options)
+	// The screen alone has the labels and the preview in sight, but beside previews Claude
+	// Code draws no descriptions: only the record has them.
+	alone := Parse(screen, "claude")
+	if alone == nil || !slices.Equal(labels(alone.Options), []string{"Pill", "Band", "Header"}) || !alone.Other.Hidden {
+		t.Fatalf("the screen alone should read the options, got %+v", alone)
+	}
+	if alone.Options[0].Preview != "╭──────────────╮\n│  ◉ pill      │\n╰──────────────╯" || alone.Options[1].Description != "" {
+		t.Fatalf("the screen alone shows the focused preview and no descriptions: %+v", alone.Options)
 	}
 	got := ParseWith(screen, "claude", recordedRun(t))
 	if got == nil {

@@ -76,10 +76,10 @@ type TabPane struct {
 type TransitionCallback func(paneID, agent, project, status string, revision int64)
 
 type State struct {
-	mu                 sync.RWMutex
-	agents             map[string]*AgentState
+	mu     sync.RWMutex
+	agents map[string]*AgentState
 	// tabPanes are the shells beside an agent, which commands may reach like the agent itself.
-	tabPanes map[string]TabPane
+	tabPanes           map[string]TabPane
 	workspaces         []herdr.Workspace
 	revision           map[string]int64
 	contentRev         map[string]int64

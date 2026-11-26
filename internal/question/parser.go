@@ -210,6 +210,11 @@ func LayoutHint(text string) bool {
 			(strings.Contains(line, "↑/↓") || strings.Contains(lower, "arrow keys")) {
 			lastControl = index
 		}
+		// In a narrow pane the footer wraps: its rest, on the next line, is still the footer.
+		if lastControl >= 0 && lastControl == index-1 && strings.Contains(strings.ToLower(lines[lastControl]), "enter to select") &&
+			approvalFooterPattern.MatchString(line) {
+			lastControl = index
+		}
 		if strings.Contains(lower, "review your answers") {
 			hasReview = true
 			lastControl = index
@@ -782,6 +787,7 @@ func parseClaude(text string) *Interaction {
 		mark     string
 		label    string
 		selected bool
+		raw      string
 	}
 	var checkboxRows []row
 	for index, line := range lines {
@@ -891,8 +897,25 @@ func parseClaude(text string) *Interaction {
 			focus:    match[1] != "",
 			label:    strings.TrimSpace(selectedPattern.ReplaceAllString(label, "")),
 			selected: selectedPattern.MatchString(label),
+			raw:      match[3],
 		})
 		expected++
+	}
+	// Beside previews Claude Code draws each option's preview in a box to the right of
+	// the options, and no row to type your own answer: the box is not part of a label,
+	// and the last row is an option like the others.
+	previews := false
+	for _, item := range rows {
+		if claudePreviewBeside(item.raw) {
+			previews = true
+		}
+	}
+	if previews && len(rows) >= 2 {
+		return claudePreviewQuestion(text, lines, chatFocus, len(rows), func(index int) (int, bool, string, bool) {
+			item := rows[index]
+			label := strings.TrimSpace(selectedPattern.ReplaceAllString(firstColumn(item.raw), ""))
+			return item.line, item.focus, label, item.selected
+		})
 	}
 	if len(rows) < 3 {
 		return nil
@@ -2070,4 +2093,90 @@ func defaultString(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// claudePreviewBox is the right-hand column of an option row drawn beside previews.
+var claudePreviewBox = regexp.MustCompile(`\s{2,}([┌│└])`)
+
+func claudePreviewBeside(raw string) bool {
+	return claudePreviewBox.MatchString(raw)
+}
+
+// claudePreviewQuestion reads a question whose options have previews from the screen
+// alone. The descriptions are not drawn there; the focused option carries the preview in
+// the box beside the options.
+func claudePreviewQuestion(text string, lines []string, chatFocus bool, count int, row func(int) (int, bool, string, bool)) *Interaction {
+	options := make([]Option, 0, count)
+	focus := Focus{Kind: "option"}
+	first := -1
+	for index := 0; index < count; index++ {
+		line, focused, label, selected := row(index)
+		if label == "" {
+			return nil
+		}
+		if first < 0 {
+			first = line
+		}
+		options = append(options, Option{Index: index, Label: label, Selected: selected})
+		if focused {
+			focus = Focus{Kind: "option", Index: index}
+		}
+	}
+	shown := claudePreviewShown(text)
+	if focus.Index < len(options) {
+		options[focus.Index].Preview = shown
+	}
+	if chatFocus {
+		focus = Focus{Kind: "chat"}
+	}
+	current, total := claudePosition(text)
+	submitLabel := "Submit"
+	if current > 0 && current < total {
+		submitLabel = "Next"
+	}
+	interaction := &Interaction{
+		Kind:           "single_select",
+		Question:       prompt(lines, first),
+		Options:        options,
+		Other:          Other{Hidden: true},
+		SubmitLabel:    submitLabel,
+		CanChat:        true,
+		CanGoBack:      current > 1,
+		QuestionIndex:  current,
+		QuestionTotal:  total,
+		Focus:          focus,
+		AllOptionCount: len(options),
+		Agent:          "claude",
+	}
+	interaction.ID = interactionID(interaction)
+	return interaction
+}
+
+// claudePreviewShown is the preview in the box beside the options, read from the screen as
+// drawn: the cleaned lines drop a row of box drawing and the box's right edge.
+func claudePreviewShown(text string) string {
+	raw := strings.Split(strings.ReplaceAll(ansiPattern.ReplaceAllString(text, ""), "\r\n", "\n"), "\n")
+	top, column := -1, 0
+	for index, line := range raw {
+		if cut := claudePreviewBox.FindStringSubmatchIndex(line); cut != nil && line[cut[2]:cut[3]] == "┌" {
+			top, column = index, len([]rune(line[:cut[2]]))
+		}
+	}
+	if top < 0 {
+		return ""
+	}
+	var shown []string
+	for _, line := range raw[top+1:] {
+		runes := []rune(line)
+		if len(runes) <= column {
+			break
+		}
+		cell := strings.TrimRight(string(runes[column:]), " \r")
+		if !strings.HasPrefix(cell, "│") {
+			break
+		}
+		inner := strings.TrimSuffix(strings.TrimPrefix(cell, "│"), "│")
+		shown = append(shown, strings.TrimRight(strings.TrimPrefix(inner, " "), " "))
+	}
+	return strings.Trim(strings.Join(shown, "\n"), "\n")
 }
