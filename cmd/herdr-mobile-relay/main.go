@@ -19,6 +19,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/config"
 	"github.com/0cv/herdr-mobile-relay/internal/eventhook"
 	"github.com/0cv/herdr-mobile-relay/internal/launchd"
+	"github.com/0cv/herdr-mobile-relay/internal/question"
 	"github.com/0cv/herdr-mobile-relay/internal/readiness"
 	"github.com/0cv/herdr-mobile-relay/internal/release"
 	"github.com/0cv/herdr-mobile-relay/internal/setuphelper"
@@ -60,6 +61,10 @@ func run(args []string) (int, error) {
 		if len(args) == 1 {
 			agentsession.Run(args[0], os.Stdin)
 		}
+		return 0, nil
+	case "agent-question":
+		// Run by Claude Code's question hooks; it prints nothing, so the question goes on as asked.
+		_ = question.Hook(os.Stdin)
 		return 0, nil
 	case "serve":
 		if len(args) != 0 {

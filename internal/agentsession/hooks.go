@@ -11,6 +11,7 @@ import (
 
 	"github.com/0cv/herdr-mobile-relay/internal/atomicfile"
 	"github.com/0cv/herdr-mobile-relay/internal/config"
+	"github.com/0cv/herdr-mobile-relay/internal/question"
 )
 
 type field struct {
@@ -108,7 +109,8 @@ func editHooks(data []byte, agent, binary string, install bool) ([]byte, bool, e
 	if err != nil {
 		return nil, false, err
 	}
-	command := "'" + strings.ReplaceAll(binary, "'", "'\"'\"'") + "' agent-session " + agent
+	quoted := "'" + strings.ReplaceAll(binary, "'", "'\"'\"'") + "'"
+	command := quoted + " agent-session " + agent
 	if agent == "agy" {
 		found := root.get("herdr-mobile-relay") != nil
 		if install {
@@ -202,6 +204,13 @@ func editHooks(data []byte, agent, binary string, install bool) ([]byte, bool, e
 		}
 		kept = append(kept, raw(entry))
 	}
+	if agent == "claude" {
+		asked, err := editQuestionHooks(&hooks, quoted+" "+questionCommand, install)
+		if err != nil {
+			return nil, false, err
+		}
+		found = found || asked
+	}
 	if !install && !found {
 		return data, false, nil
 	}
@@ -216,6 +225,68 @@ func editHooks(data []byte, agent, binary string, install bool) ([]byte, bool, e
 		root.set("hooks", raw(hooks))
 	}
 	return formatHooks(root, found)
+}
+
+// questionCommand is what Claude Code's question hooks run: the call before the question tool
+// runs and its answer after, so the relay has the question while it waits (question.Hook).
+const questionCommand = "agent-question"
+
+// editQuestionHooks puts the question hooks in, or takes them out, under PreToolUse and PostToolUse
+// for the question tool alone, and says whether any were there. Other hooks are kept as they are.
+func editQuestionHooks(hooks *object, command string, install bool) (bool, error) {
+	found := false
+	for _, event := range []string{question.HookedBefore, question.HookedAfter} {
+		var entries []json.RawMessage
+		if value := hooks.get(event); value != nil {
+			if err := json.Unmarshal(value, &entries); err != nil {
+				return false, fmt.Errorf("%s: %w", event, err)
+			}
+		}
+		kept := make([]json.RawMessage, 0, len(entries)+1)
+		for _, entry := range entries {
+			obj, err := parseObject(entry)
+			if err != nil {
+				return false, fmt.Errorf("%s entry: %w", event, err)
+			}
+			var commands []json.RawMessage
+			if value := obj.get("hooks"); value != nil {
+				if err := json.Unmarshal(value, &commands); err != nil {
+					return false, err
+				}
+			}
+			remaining := make([]json.RawMessage, 0, len(commands))
+			for _, one := range commands {
+				var hook hookCommand
+				if err := json.Unmarshal(one, &hook); err != nil {
+					return false, err
+				}
+				if hook.Type == "command" && strings.HasSuffix(strings.TrimSpace(hook.Command), " "+questionCommand) {
+					found = true
+					continue
+				}
+				remaining = append(remaining, one)
+			}
+			switch {
+			case len(remaining) == len(commands):
+				kept = append(kept, entry)
+			case len(remaining) > 0:
+				obj.set("hooks", raw(remaining))
+				kept = append(kept, raw(obj))
+			}
+		}
+		if install {
+			entry := object{}
+			entry.set("matcher", raw(question.AskTool))
+			entry.set("hooks", raw([]hookCommand{{"command", command, 5}}))
+			kept = append(kept, raw(entry))
+		}
+		if len(kept) == 0 {
+			hooks.set(event, nil)
+		} else {
+			hooks.set(event, raw(kept))
+		}
+	}
+	return found, nil
 }
 
 func formatHooks(root object, found bool) ([]byte, bool, error) {

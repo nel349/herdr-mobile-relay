@@ -1,0 +1,33 @@
+{
+  "session_id": "6ba20b33-ba9c-4ac7-83b5-22703b0ab3af",
+  "transcript_path": "/home/test/.claude/projects/-work/6ba20b33-ba9c-4ac7-83b5-22703b0ab3af.jsonl",
+  "cwd": "/work",
+  "scratchpad_dir": "/tmp/scratchpad",
+  "prompt_id": "25bc41d8-04e0-4cee-8015-27813264464e",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which shape?",
+        "header": "Shape",
+        "options": [
+          {
+            "label": "Round",
+            "description": "A soft circle"
+          },
+          {
+            "label": "Square",
+            "description": "Four even sides"
+          }
+        ],
+        "multiSelect": false
+      }
+    ]
+  },
+  "tool_use_id": "toolu_01MHW6bq8pmktZ83nX2EGTz6"
+}

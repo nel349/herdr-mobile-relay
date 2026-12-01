@@ -26,11 +26,11 @@ func (c *Client) PaneSplit(context.Context, string, string) (*herdr.Pane, error)
 	return nil, unsupported()
 }
 
-func (c *Client) TabCreate(context.Context, string, string, string) (*herdr.CreateResult, error) {
+func (c *Client) TabCreate(context.Context, string, string, string, ...string) (*herdr.CreateResult, error) {
 	return nil, unsupported()
 }
 
-func (c *Client) WorkspaceCreate(context.Context, string, string) (*herdr.CreateResult, error) {
+func (c *Client) WorkspaceCreate(context.Context, string, string, ...string) (*herdr.CreateResult, error) {
 	return nil, unsupported()
 }
 

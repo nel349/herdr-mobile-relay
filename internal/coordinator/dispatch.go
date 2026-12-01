@@ -975,7 +975,12 @@ func (d *Dispatcher) failErr(requestID, action, paneID string, err error) *Comma
 	phase := "failed"
 	public := "Command failed"
 	var data any
+	var asking *ShellAskingError
 	switch {
+	case errors.As(err, &asking):
+		phase = "not_started"
+		public = "The new terminal on the laptop is asking \u201c" + asking.Question + "\u201d. Answer it there, then start again"
+		data = map[string]any{"shell_question": asking.Question}
 	case errors.Is(err, herdr.ErrPartiallyApplied):
 		phase = "dispatched_unknown"
 		public = "Part of the command already reached the agent; review it before retrying"

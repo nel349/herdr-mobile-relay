@@ -14,7 +14,7 @@ type Backend interface {
 	GetInventory(ctx context.Context) (*herdr.Inventory, error)
 	PaneList(ctx context.Context) ([]herdr.Pane, error)
 	WorkspaceList(ctx context.Context) ([]herdr.Workspace, error)
-	WorkspaceCreate(ctx context.Context, cwd, label string) (*herdr.CreateResult, error)
+	WorkspaceCreate(ctx context.Context, cwd, label string, env ...string) (*herdr.CreateResult, error)
 	WorkspaceRename(ctx context.Context, workspaceID, label string) error
 	WorkspaceMove(ctx context.Context, workspaceID string, insertIndex int) error
 	WorkspaceMoveBlock(
@@ -37,7 +37,7 @@ type Backend interface {
 		workspaceID string,
 		force bool,
 	) (*herdr.WorktreeRemoveResult, error)
-	TabCreate(ctx context.Context, workspaceID, cwd, label string) (*herdr.CreateResult, error)
+	TabCreate(ctx context.Context, workspaceID, cwd, label string, env ...string) (*herdr.CreateResult, error)
 	TabList(ctx context.Context) ([]herdr.Tab, error)
 	TabRename(ctx context.Context, tabID, label string) error
 	TabMove(ctx context.Context, tabID string, insertIndex int) error

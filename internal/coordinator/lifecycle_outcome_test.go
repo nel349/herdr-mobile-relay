@@ -44,7 +44,9 @@ func TestCustomAgentTimeoutAfterPaneRunIsDispatchedUnknown(t *testing.T) {
 		"  printf '{\"result\":{}}\\n'\n"+
 		"fi\n")
 	lifecycle := &Lifecycle{herdr: herdr.NewClient(bin, filepath.Join(dir, "sock"))}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// The start reads the new shell's screen until it settles before typing,
+	// so the budget covers that read too and still runs out after pane run.
+	ctx, cancel := context.WithTimeout(context.Background(), shellSettleInterval+300*time.Millisecond)
 	defer cancel()
 
 	err := lifecycle.startInTarget(ctx, profiles.Profile{Argv: []string{"custom-agent"}}, StartRequest{Name: "agent"}, "pane-1")

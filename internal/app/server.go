@@ -1371,6 +1371,7 @@ func (s *Server) Run(ctx context.Context) error {
 		for _, a := range agents {
 			s.resolveAgentSessionName(a)
 			if a.Status != "blocked" {
+				s.keepHookedQuestion(ctx, a)
 				continue
 			}
 			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -2377,35 +2378,77 @@ func (s *Server) handleConversationHistory(client *transport.ClientConn, inbound
 // an open question call: the call is in the newest assistant entry.
 const askedLookback = 4
 
-// openAsked is the way to a pane's open AskUserQuestion call in its agent's
-// record: the newest call with no answer yet, when nothing has been said since.
-// It reads the record only when called.
+// openAsked is the way to a pane's open AskUserQuestion call in its agent's record, or in what
+// Claude Code's question hook kept (openCall). It reads only when called.
 func (s *Server) openAsked(paneID string) question.Record {
 	return func() *question.Asked {
 		agent, ok := s.state.Agent(paneID)
 		if !ok || s.conversationM == nil || !isClaudeLike(agent.Agent) || strings.TrimSpace(agent.SessionID) == "" {
 			return nil
 		}
-		page, err := s.conversationM.ReadWithProject(agent.Agent, projectContextForAgent(agent), agent.SessionID, "", askedLookback)
-		if err != nil || !page.Available || len(page.Entries) == 0 {
-			return nil
+		var entries []conversation.Entry
+		if page, err := s.conversationM.ReadWithProject(agent.Agent, projectContextForAgent(agent), agent.SessionID, "", askedLookback); err == nil && page.Available {
+			entries = page.Entries
 		}
-		last := page.Entries[len(page.Entries)-1]
-		if last.Role != "assistant" {
-			return nil
-		}
-		for index := len(last.Tools) - 1; index >= 0; index-- {
-			tool := last.Tools[index]
-			if tool.Name != question.AskTool {
-				continue
-			}
-			if tool.Output != "" || tool.Error || tool.Truncated {
-				return nil
-			}
-			return question.ParseAsked(tool.ID, tool.Input)
-		}
-		return nil
+		return openCall(entries, func() (string, string, bool) { return question.Hooked(agent.SessionID) })
 	}
+}
+
+// keepHookedQuestion holds a Claude pane at its question while the question hook says one is still
+// open and the screen shows it, though Herdr reports the pane done or idle: on the review of a
+// named session's answers it does (W81). A pane at rest whose screen shows no question had its
+// call cancelled, which no hook reports, so the kept call is dropped.
+func (s *Server) keepHookedQuestion(ctx context.Context, a *coordinator.AgentState) {
+	if !isClaudeLike(a.Agent) || strings.TrimSpace(a.SessionID) == "" || (a.Status != "idle" && a.Status != "done") {
+		return
+	}
+	if _, _, kept := question.Hooked(a.SessionID); !kept {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	read, err := s.herdrC.ReadPane(readCtx, a.PaneID, 80, "ansi")
+	cancel()
+	if err != nil {
+		return
+	}
+	classification := question.ClassifyWith(string(read.Content), a.Agent, s.openAsked(a.PaneID))
+	if classification.Kind != question.AttentionQuestion || classification.Interaction == nil {
+		question.DropHooked(a.SessionID)
+		return
+	}
+	a.Status = "blocked"
+	setAgentAttention(s.state, a, classification)
+}
+
+// openCall is the open question call among a record's newest entries: the newest call with no
+// answer yet, when nothing has been said since. Failing that, it is the call the question hook
+// kept, while the record holds no call of that id: Claude Code 2.1.332 writes the call only once
+// it is answered, and an answered or cancelled one is in the record by then.
+func openCall(entries []conversation.Entry, hooked func() (string, string, bool)) *question.Asked {
+	recorded := map[string]bool{}
+	for _, entry := range entries {
+		for _, tool := range entry.Tools {
+			recorded[tool.ID] = true
+		}
+	}
+	if len(entries) > 0 {
+		if last := entries[len(entries)-1]; last.Role == "assistant" {
+			for index := len(last.Tools) - 1; index >= 0; index-- {
+				tool := last.Tools[index]
+				if tool.Name != question.AskTool {
+					continue
+				}
+				if tool.Output != "" || tool.Error || tool.Truncated {
+					return nil
+				}
+				return question.ParseAsked(tool.ID, tool.Input)
+			}
+		}
+	}
+	if id, input, kept := hooked(); kept && !recorded[id] {
+		return question.ParseAsked(id, input)
+	}
+	return nil
 }
 
 func (s *Server) latestConversationResponse(agent, cwd, sessionID string, contexts ...conversation.ProjectContext) string {

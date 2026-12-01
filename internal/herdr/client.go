@@ -428,14 +428,17 @@ func (c *Client) WorkspaceList(ctx context.Context) ([]Workspace, error) {
 	return *result.Workspaces, nil
 }
 
-func (c *Client) WorkspaceCreate(ctx context.Context, cwd, label string) (*CreateResult, error) {
+// WorkspaceCreate opens a workspace whose shell starts in cwd. Each env entry
+// (KEY=VALUE) is set for that shell only.
+func (c *Client) WorkspaceCreate(ctx context.Context, cwd, label string, env ...string) (*CreateResult, error) {
 	var result CreateResult
-	if err := c.runResult(ctx, &result,
+	args := withEnv([]string{
 		"workspace", "create",
 		"--cwd", cwd,
 		"--label", label,
 		"--no-focus",
-	); err != nil {
+	}, env)
+	if err := c.runResult(ctx, &result, args...); err != nil {
 		if !errors.Is(err, ErrNotStarted) && !errors.Is(err, ErrDispatchedUnknown) {
 			err = errors.Join(ErrDispatchedUnknown, ErrCreatedTargetUnknown, err)
 		}
@@ -554,6 +557,13 @@ func dispatchedAfterSuccess(err error) error {
 	return errors.Join(ErrDispatchedUnknown, err)
 }
 
+func withEnv(args, env []string) []string {
+	for _, entry := range env {
+		args = append(args, "--env", entry)
+	}
+	return args
+}
+
 func appendOptionalFlag(args []string, flag, value string) []string {
 	if value == "" {
 		return args
@@ -561,15 +571,18 @@ func appendOptionalFlag(args []string, flag, value string) []string {
 	return append(args, flag, value)
 }
 
-func (c *Client) TabCreate(ctx context.Context, workspaceID, cwd, label string) (*CreateResult, error) {
+// TabCreate opens a tab whose shell starts in cwd. Each env entry (KEY=VALUE)
+// is set for that shell only.
+func (c *Client) TabCreate(ctx context.Context, workspaceID, cwd, label string, env ...string) (*CreateResult, error) {
 	var result CreateResult
-	if err := c.runResult(ctx, &result,
+	args := withEnv([]string{
 		"tab", "create",
 		"--workspace", workspaceID,
 		"--cwd", cwd,
 		"--label", label,
 		"--no-focus",
-	); err != nil {
+	}, env)
+	if err := c.runResult(ctx, &result, args...); err != nil {
 		if !errors.Is(err, ErrNotStarted) && !errors.Is(err, ErrDispatchedUnknown) {
 			err = errors.Join(ErrDispatchedUnknown, ErrCreatedTargetUnknown, err)
 		}

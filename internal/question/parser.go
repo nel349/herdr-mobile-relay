@@ -2071,10 +2071,12 @@ func FillCustomAnswers(interaction *Interaction, answers map[string]string) {
 		}
 	}
 }
+
+// compact runs value's whitespace together and cuts it at limit runes; a negative limit keeps it whole.
 func compact(value string, limit int) string {
 	value = strings.Join(strings.Fields(value), " ")
 	runes := []rune(value)
-	if len(runes) > limit {
+	if limit >= 0 && len(runes) > limit {
 		return string(runes[:limit])
 	}
 	return value

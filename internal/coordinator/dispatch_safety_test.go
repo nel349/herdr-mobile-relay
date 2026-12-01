@@ -535,3 +535,56 @@ func TestCapPaneContentLines(t *testing.T) {
 		})
 	}
 }
+
+// whistle-gate on 30 Nov 2026: Claude Code asked to read two pictures one after the other, and the
+// session stayed blocked between them, so both approvals carried one event ID. The second's yes was
+// refused as "A different response was already submitted". An answer is to one approval: the next
+// one in the same wait is answered as its own.
+func TestTheNextApprovalInTheSameWaitIsAnsweredToo(t *testing.T) {
+	dir := t.TempDir()
+	record := filepath.Join(dir, "invocations.log")
+	screen := filepath.Join(dir, "screen.txt")
+	second := strings.Replace(approvalPane, "make check", "make test", 1)
+	if err := os.WriteFile(screen, []byte(approvalPane+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := writeScript(t, dir, "herdr", "#!/bin/sh\n"+
+		"printf '%s\\n' \"$*\" >> \""+record+"\"\n"+
+		"if [ \"$1 $2\" = \"pane read\" ]; then\n"+
+		"  cat \""+screen+"\"\n"+
+		"else\n"+
+		"  printf '{\"ok\":true}\\n'\n"+
+		"fi\n")
+	d := NewDispatcher(herdr.NewClient(bin, filepath.Join(dir, "sock")), NewState(testLogger()), nil, testLogger())
+	commitApproval(d.state, "pane-1")
+	eventID := blockedEventID(t, d, "pane-1")
+	approve := func(reqID string) *CommandResult {
+		fingerprint, choice := approvalIdentity(t, d, "pane-1", 0)
+		return d.Handle(context.Background(), map[string]any{
+			"action": "respond", "request_id": reqID, "pane_id": "pane-1", "event_id": eventID,
+			"approval_fingerprint": fingerprint, "choice": choice, "index": float64(0), "total": float64(2),
+		})
+	}
+	if result := approve("first"); result == nil || !result.OK {
+		t.Fatalf("first approval = %#v", result)
+	}
+
+	// The next approval is drawn while the session is still blocked: the same wait, a new approval.
+	if err := os.WriteFile(screen, []byte(second+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	classification := question.Classify(second, "codex")
+	if _, ok := d.state.CommitAttentionClassification("pane-1", eventID, uint64(d.state.Generation("pane-1")), d.state.ContentRevision("pane-1"), classification); !ok {
+		t.Fatal("the next approval was not committed to the same wait")
+	}
+	if blockedEventID(t, d, "pane-1") != eventID {
+		t.Fatal("the fixture should keep one event ID across both approvals")
+	}
+	if result := approve("second"); result == nil || !result.OK {
+		t.Fatalf("second approval in the same wait = %#v", result)
+	}
+	data, _ := os.ReadFile(record)
+	if sends := strings.Count(string(data), "send-keys"); sends != 2 {
+		t.Fatalf("send-keys invocations = %d, want one per approval\nrecord:\n%s", sends, data)
+	}
+}

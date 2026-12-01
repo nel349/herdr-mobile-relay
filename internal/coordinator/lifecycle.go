@@ -222,13 +222,13 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 
 func (l *Lifecycle) createTarget(ctx context.Context, workspaceID, label, cwd string) (*herdr.CreateResult, error) {
 	if workspaceID != "" {
-		return l.herdr.TabCreate(ctx, workspaceID, cwd, label)
+		return l.herdr.TabCreate(ctx, workspaceID, cwd, label, newSessionShellEnv...)
 	}
 	workspaceLabel := filepath.Base(cwd)
 	if workspaceLabel == "." || workspaceLabel == string(filepath.Separator) || workspaceLabel == "" {
 		workspaceLabel = "workspace"
 	}
-	result, err := l.herdr.WorkspaceCreate(ctx, cwd, workspaceLabel)
+	result, err := l.herdr.WorkspaceCreate(ctx, cwd, workspaceLabel, newSessionShellEnv...)
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +244,16 @@ func (l *Lifecycle) createTarget(ctx context.Context, workspaceID, label, cwd st
 
 func (l *Lifecycle) startInTarget(ctx context.Context, profile profiles.Profile, request StartRequest, paneID string) error {
 	name := request.Name
+	// Herdr types the agent's command into the new shell. If the shell is
+	// waiting on a question of its own, that question would take the first
+	// letter and the rest would run as a different command, so nothing is
+	// typed and the phone is told what the shell asks.
+	if question := l.shellQuestion(ctx, paneID); question != "" {
+		return &ShellAskingError{Question: question}
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(herdr.ErrNotStarted, err)
+	}
 	if profile.Kind != "" {
 		agentArgs, err := hermesProfileArgs(request.HermesProfile)
 		if err != nil {

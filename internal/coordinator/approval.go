@@ -51,7 +51,7 @@ func (d *Dispatcher) handleApproval(ctx context.Context, receivedAt time.Time, r
 	if payload.Total < 2 || payload.Total > 20 || payload.Index < 0 || payload.Index >= payload.Total {
 		return d.fail(requestID, "approval", paneID, "Approval choice is no longer available")
 	}
-	ledgerKey := approvalLedgerKey(paneID, payload.EventID)
+	ledgerKey := approvalLedgerKey(paneID, payload.EventID, payload.Fingerprint)
 	payloadHash := hashPayload(payload)
 	agent, ok := d.state.Agent(paneID)
 	if ok && agent.Status == "blocked" &&
@@ -136,7 +136,7 @@ func (d *Dispatcher) handleApproval(ctx context.Context, receivedAt time.Time, r
 	d.recordActivity("approval", "approved", fmt.Sprintf("Approved option %d", payload.Index+1), paneID, requestID)
 	d.wake()
 	d.startWatcher(func(ctx context.Context) {
-		d.watchApproval(ctx, requestID, paneID, payload.EventID, uint64(generation))
+		d.watchApproval(ctx, requestID, paneID, payload.EventID, payload.Fingerprint, uint64(generation))
 	})
 	return result
 }
@@ -155,7 +155,7 @@ func approvalKeys(target, current int) []string {
 	return append(keys, "Enter")
 }
 
-func (d *Dispatcher) watchApproval(parent context.Context, requestID, paneID, eventID string, generation uint64) {
+func (d *Dispatcher) watchApproval(parent context.Context, requestID, paneID, eventID, fingerprint string, generation uint64) {
 	ctx, cancel := context.WithTimeout(parent, approvalPollTimeout)
 	defer cancel()
 	ticker := time.NewTicker(approvalPollInterval)
@@ -165,7 +165,7 @@ func (d *Dispatcher) watchApproval(parent context.Context, requestID, paneID, ev
 		select {
 		case <-ctx.Done():
 			d.commitAndBroadcastPhase(
-				approvalLedgerKey(paneID, eventID),
+				approvalLedgerKey(paneID, eventID, fingerprint),
 				generation,
 				requestID,
 				"approval",
@@ -181,7 +181,7 @@ func (d *Dispatcher) watchApproval(parent context.Context, requestID, paneID, ev
 			if !ok || agent.Status != "blocked" || agent.BlockedEventID == "" || agent.BlockedEventID != eventID {
 				phase = "confirmed"
 				d.commitAndBroadcastPhase(
-					approvalLedgerKey(paneID, eventID),
+					approvalLedgerKey(paneID, eventID, fingerprint),
 					generation,
 					requestID,
 					"approval",
@@ -190,10 +190,11 @@ func (d *Dispatcher) watchApproval(parent context.Context, requestID, paneID, ev
 				)
 				return
 			}
-			if agent.AttentionKind != question.AttentionApproval {
+			// The next approval in the same wait means this one was answered.
+			if agent.AttentionKind != question.AttentionApproval || agent.ApprovalFingerprint != fingerprint {
 				phase = "confirmed"
 				d.commitAndBroadcastPhase(
-					approvalLedgerKey(paneID, eventID),
+					approvalLedgerKey(paneID, eventID, fingerprint),
 					generation,
 					requestID,
 					"approval",
@@ -640,8 +641,11 @@ func (d *Dispatcher) finishQuestionWatch(
 	}
 }
 
-func approvalLedgerKey(paneID, eventID string) string {
-	return "approval\x00" + paneID + "\x00" + eventID
+// approvalLedgerKey is one approval's answer. A wait can hold one approval after another without
+// leaving blocked (Claude Code's "Read file 1 of 2", then "2 of 2"), all under one event ID, so the
+// approval's fingerprint is part of the key: each is answered once, and the next is its own.
+func approvalLedgerKey(paneID, eventID, fingerprint string) string {
+	return "approval\x00" + paneID + "\x00" + eventID + "\x00" + fingerprint
 }
 
 func questionOperationLedgerKey(action, paneID, interactionID, requestID string) string {

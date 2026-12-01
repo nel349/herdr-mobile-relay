@@ -37,6 +37,14 @@ func ApprovalFingerprint(classification Classification) string {
 	if classification.ApprovalIdentity != "" {
 		return classification.ApprovalIdentity
 	}
+	// A Claude dialog's queue count ("Read file 1 of 2") is shown but not part of what is asked.
+	command, prompt := classification.Command, classification.Prompt
+	if uncounted := claudeQueueCount.ReplaceAllString(command, ""); uncounted != command {
+		if strings.HasPrefix(prompt, command) {
+			prompt = uncounted + strings.TrimPrefix(prompt, command)
+		}
+		command = uncounted
+	}
 	encoded, err := json.Marshal(struct {
 		Source  string   `json:"source,omitempty"`
 		Prompt  string   `json:"prompt"`
@@ -44,7 +52,7 @@ func ApprovalFingerprint(classification Classification) string {
 		Options []string `json:"options"`
 	}{
 		Source: stableApprovalSource(classification.approvalSource),
-		Prompt: classification.Prompt, Command: classification.Command, Options: classification.Options,
+		Prompt: prompt, Command: command, Options: classification.Options,
 	})
 	if err != nil {
 		return ""
@@ -162,7 +170,7 @@ func ClassifyWith(text, agent string, record Record) Classification {
 			}
 			return Classification{
 				Kind:           AttentionApproval,
-				Prompt:         compact(strings.Join(summaryLines, "\n"), 500),
+				Prompt:         approvalPrompt(summaryLines),
 				Command:        compact(command, 240),
 				Options:        options,
 				ApprovalFocus:  focus,
@@ -257,6 +265,25 @@ var claudeDashedRulePattern = regexp.MustCompile(`^[╌┄┈]+$`)
 
 const claudeShortRule = "╌╌╌"
 
+// claudeQueueCount is where Claude Code puts a dialog in a queue of them, after its title ("Read
+// file    1 of 2"). It is drawn once the next one is queued, so it can appear under an approval
+// already on the phone.
+var claudeQueueCount = regexp.MustCompile(`\s+\d+ of \d+\s*$`)
+
+// claudeUncounted is a dialog without the queue count on its title: the same approval, whether the
+// next one has been queued yet or not.
+func claudeUncounted(dialog []string) []string {
+	for index, line := range dialog {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		uncounted := append([]string(nil), dialog...)
+		uncounted[index] = claudeQueueCount.ReplaceAllString(line, "")
+		return uncounted
+	}
+	return dialog
+}
+
 // What a Claude dialog asks, in its own words: its question when that names
 // the thing ("Do you want to create notes.md?"), otherwise its title ("Read
 // file", "Bash command"), since "Do you want to proceed?" says nothing.
@@ -277,11 +304,19 @@ func claudeDialogCommand(dialog []string) string {
 	return title
 }
 
+// claudeGutter is the bar Claude Code draws down the left of a part of a dialog, such as a long
+// command or auto mode's note: drawing, not words.
+var claudeGutter = regexp.MustCompile(`^│(?:\s|$)`)
+
+// claudeTip is advice Claude Code prints in a dialog ("Tip: auto mode handles these prompts for
+// you"), about Claude Code, not about what is asked.
+var claudeTip = regexp.MustCompile(`^Tip:\s`)
+
 func claudeSummaryLines(dialog []string) []string {
 	lines := make([]string, 0, len(dialog))
 	for _, line := range dialog {
-		line = strings.TrimSpace(line)
-		if line == "" || chromePattern.MatchString(line) || promptSkipPattern.MatchString(line) {
+		line = strings.TrimSpace(claudeGutter.ReplaceAllString(strings.TrimSpace(line), ""))
+		if line == "" || claudeTip.MatchString(line) || chromePattern.MatchString(line) || promptSkipPattern.MatchString(line) {
 			continue
 		}
 		if claudeDashedRulePattern.MatchString(line) {
@@ -292,10 +327,61 @@ func claudeSummaryLines(dialog []string) []string {
 		}
 		lines = append(lines, line)
 	}
-	if len(lines) > 12 {
-		lines = lines[len(lines)-12:]
-	}
 	return lines
+}
+
+// An approval summary's room: what the phone's card shows, the whole of a long command as far as
+// it fits, since a cut command is one that cannot be judged from the phone.
+const (
+	// Any other summary: the screen's last lines, kept to what names the wait.
+	plainSummaryLimit = 500
+	summaryLimit      = 2000
+	// What may sit above a dialog's dashed rules (its title and what it says it does), and below
+	// them (a note such as auto mode's, and the choices), so the part between keeps the rest.
+	summaryHeadLimit = 300
+	summaryTailLimit = 400
+)
+
+// approvalPrompt is an approval's summary within summaryLimit. A Claude dialog keeps its whole
+// shape, the words above, what it would do between its two dashed rules, and the words below,
+// and only what it would do is shortened: the app finds that part by the two rules, so neither
+// may be cut away. Any other summary keeps its last twelve lines, the part nearest the choices.
+func approvalPrompt(lines []string) string {
+	first, second := -1, -1
+	for index, line := range lines {
+		if line != claudeShortRule {
+			continue
+		}
+		if first < 0 {
+			first = index
+		} else {
+			second = index
+			break
+		}
+	}
+	if second < 0 {
+		if len(lines) > 12 {
+			lines = lines[len(lines)-12:]
+		}
+		return compact(strings.Join(lines, "\n"), plainSummaryLimit)
+	}
+	head := shortened(compact(strings.Join(lines[:first], " "), -1), summaryHeadLimit)
+	tail := shortened(compact(strings.Join(lines[second+1:], " "), -1), summaryTailLimit)
+	room := summaryLimit - len([]rune(head)) - len([]rune(tail)) - 2*len([]rune(claudeShortRule)) - 4
+	between := shortened(compact(strings.Join(lines[first+1:second], " "), -1), room)
+	return strings.TrimSpace(strings.Join([]string{head, claudeShortRule, between, claudeShortRule, tail}, " "))
+}
+
+// shortened ends text that runs past limit runes with an ellipsis, within the limit.
+func shortened(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	if limit < 1 {
+		return ""
+	}
+	return strings.TrimSpace(string(runes[:limit-1])) + "…"
 }
 
 func hermesApprovalChromeLine(line string) bool {
@@ -433,7 +519,7 @@ func approvalDialogSource(text, agent string) string {
 			return command + "\n" + strings.Join(options, "\n")
 		}
 		if dialog := claudeDialogLines(text); dialog != nil {
-			return strings.Join(dialog, "\n")
+			return strings.Join(claudeUncounted(dialog), "\n")
 		}
 	}
 	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -787,8 +873,8 @@ func newerOutputAfterMenu(lines []string, lastMenuLine int, agent string) bool {
 			continue
 		}
 		// A named Claude session ends the rule under its dialog with the name, and its
-		// task panel may follow, as under its input.
-		if strings.Contains(agent, "claude") && (claudeSessionRulePattern.MatchString(line) || claudeTaskPanelPattern.MatchString(line)) {
+		// task panel may follow, as under its input, each line indented by two spaces.
+		if strings.Contains(agent, "claude") && (claudeSessionRulePattern.MatchString(line) || claudeTaskPanelPattern.MatchString(strings.TrimSpace(line))) {
 			continue
 		}
 		if strings.Contains(agent, "qoder") && qoderApprovalTailLine(line) {

@@ -1534,6 +1534,84 @@ func TestClaudeNamedSessionApprovalIsAnApproval(t *testing.T) {
 	if got.Command != "Bash command" || !strings.Contains(got.Prompt, "touch approved-2.txt") {
 		t.Fatalf("command = %q, prompt = %q", got.Command, got.Prompt)
 	}
+	// 30 Nov 2026: the card read "Tip: auto mode handles these prompts for you…" as what the
+	// command is for. Claude Code's tip is about itself, so it is left out.
+	if strings.Contains(got.Prompt, "Tip:") || !strings.HasPrefix(got.Prompt, "Create empty file approved-2.txt") {
+		t.Fatalf("prompt = %q, want the description first and no tip", got.Prompt)
+	}
+}
+
+// midnight-city-2, 28 Nov 2026, from the phone's screenshot: a session with many tasks draws
+// their panel under the rule beneath its dialog, each line indented by two spaces as in the
+// question captures. The indented lines were taken for output newer than the menu, so the
+// approval never reached the phone and Claude Code blocked it a minute later.
+func TestClaudeApprovalWithTheTaskPanelBelowIsAnApproval(t *testing.T) {
+	got := Classify(attentionFixture(t, "claude-approval-task-panel-below.ansi"), "claude")
+	if got.Kind != AttentionApproval {
+		t.Fatalf("kind = %v, want approval: %+v", got.Kind, got)
+	}
+	if strings.Join(got.Options, "|") != "Yes|No" || got.ApprovalFocus != 0 {
+		t.Fatalf("options = %q, focus %d; want Yes and No, on Yes", got.Options, got.ApprovalFocus)
+	}
+	if got.Command != "Bash command" || !strings.Contains(got.Prompt, "docker stop $C") || strings.Contains(got.Prompt, "tasks (") {
+		t.Fatalf("command = %q, prompt = %q", got.Command, got.Prompt)
+	}
+}
+
+// midnight-city-2 on 30 Nov 2026: a Bash approval under auto mode, its command and auto mode's note
+// each drawn behind a "│" gutter. The card showed only "Bash command": the summary kept its last
+// twelve lines and was cut at 500 characters, which lost the description above the command and,
+// with a longer command, the closing dashed rule the app finds the command by.
+func TestClaudeApprovalKeepsItsDescriptionAndBothRules(t *testing.T) {
+	screen := attentionFixture(t, "claude-approval-long-command-auto-mode.ansi")
+	var longer strings.Builder
+	for line := range strings.SplitSeq(screen, "\n") {
+		longer.WriteString(line + "\n")
+		if strings.Contains(line, "C=city-agent-0123456789abcdef; umask 077") {
+			for range 40 {
+				longer.WriteString(" │ docker exec $C printenv CITY_AGENT_ID && docker exec $C cat /app/harness/data/more.json\n")
+			}
+		}
+	}
+	for name, text := range map[string]string{"as seen": screen, "a longer command": longer.String()} {
+		got := Classify(text, "claude")
+		if got.Kind != AttentionApproval || strings.Join(got.Options, "|") != "Yes|No" || got.Command != "Bash command" {
+			t.Fatalf("%s: kind %v, options %q, command %q", name, got.Kind, got.Options, got.Command)
+		}
+		parts := strings.Split(got.Prompt, claudeShortRule)
+		if len(parts) != 3 {
+			t.Fatalf("%s: prompt = %q, want the command between two rules", name, got.Prompt)
+		}
+		if !strings.Contains(parts[0], "Ignore the built player and fetch the agent's key file privately") ||
+			!strings.HasPrefix(strings.TrimSpace(parts[1]), "cd ~/work/city-app") ||
+			!strings.Contains(parts[2], "Auto mode needs your confirmation for this command.") ||
+			strings.Contains(got.Prompt, "│") || len([]rune(got.Prompt)) > summaryLimit {
+			t.Fatalf("%s: prompt = %q, want the description, the command, auto mode's note, no gutter, within the limit", name, got.Prompt)
+		}
+		if name == "as seen" && !strings.Contains(parts[1], "printenv CITY_AGENT_ID") {
+			t.Fatalf("prompt = %q, want the whole command", got.Prompt)
+		}
+	}
+}
+
+// whistle-gate on 30 Nov 2026, two pictures read at once: Claude Code drew "Read file", then half a
+// second later "Read file 1 of 2" once the second read was queued. The phone's yes carried the
+// first one's fingerprint and was refused as no longer available. The count says where the read is
+// in the queue, not what is asked, so it is shown but leaves the fingerprint alone.
+func TestAReadCountedInAQueueKeepsItsFingerprint(t *testing.T) {
+	before := Classify(attentionFixture(t, "claude-read-file-approval-before-counter.ansi"), "claude")
+	counted := Classify(attentionFixture(t, "claude-read-file-approval-1-of-2.ansi"), "claude")
+	for _, got := range []Classification{before, counted} {
+		if got.Kind != AttentionApproval || len(got.Options) != 3 {
+			t.Fatalf("kind = %v, options = %q; want the read's approval", got.Kind, got.Options)
+		}
+	}
+	if counted.Command != "Read file 1 of 2" {
+		t.Fatalf("command = %q, want the count kept for the card", counted.Command)
+	}
+	if ApprovalFingerprint(before) == "" || ApprovalFingerprint(before) != ApprovalFingerprint(counted) {
+		t.Fatalf("fingerprints %q and %q, want the same approval", ApprovalFingerprint(before), ApprovalFingerprint(counted))
+	}
 }
 
 // Claude Code's "Read file" dialog, captured twice from a live pane four

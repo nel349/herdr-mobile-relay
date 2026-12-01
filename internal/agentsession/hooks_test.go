@@ -320,3 +320,57 @@ func TestHooksStatusNotInstalled(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+// Claude's question hooks sit under PreToolUse and PostToolUse for the question tool alone, beside
+// whatever else is there, and go again on uninstall (question.Hook).
+func TestClaudeQuestionHooks(t *testing.T) {
+	original := []byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"keep-me"}]}]}}`)
+	installed, _, err := editHooks(original, "claude", "/relay bin", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string        `json:"matcher"`
+			Hooks   []hookCommand `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(installed, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"PreToolUse", "PostToolUse"} {
+		var asked int
+		for _, entry := range settings.Hooks[event] {
+			for _, hook := range entry.Hooks {
+				if hook.Command == "'/relay bin' agent-question" {
+					asked++
+					if entry.Matcher != "AskUserQuestion" || hook.Type != "command" {
+						t.Fatalf("%s entry = %+v", event, entry)
+					}
+				}
+			}
+		}
+		if asked != 1 {
+			t.Fatalf("%s holds %d question hooks, want 1: %s", event, asked, installed)
+		}
+	}
+	if !bytes.Contains(installed, []byte(`"keep-me"`)) {
+		t.Fatalf("another PreToolUse hook was dropped: %s", installed)
+	}
+	again, _, err := editHooks(installed, "claude", "/relay bin", true)
+	if err != nil || !bytes.Equal(again, installed) {
+		t.Fatalf("installing twice changed the file: %s", again)
+	}
+	removed, found, err := editHooks(installed, "claude", "/relay bin", false)
+	if err != nil || !found {
+		t.Fatalf("uninstall found = %v, err = %v", found, err)
+	}
+	var expected bytes.Buffer
+	if err := json.Indent(&expected, original, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	expected.WriteByte('\n')
+	if !bytes.Equal(removed, expected.Bytes()) {
+		t.Fatalf("uninstall left %s, want the original back", removed)
+	}
+}
