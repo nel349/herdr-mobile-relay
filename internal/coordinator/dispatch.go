@@ -15,6 +15,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/activity"
 	"github.com/0cv/herdr-mobile-relay/internal/backend"
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
+	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
 	"github.com/0cv/herdr-mobile-relay/internal/noecho"
 	"github.com/0cv/herdr-mobile-relay/internal/profiles"
 	"github.com/0cv/herdr-mobile-relay/internal/protocol"
@@ -43,6 +44,8 @@ type CommandResult struct {
 }
 
 type Dispatcher struct {
+	// herdrStarter starts Herdr for a session started while it isn't running.
+	herdrStarter *herdrstart.Starter
 	// records finds a pane's open question call in its agent's record, so a
 	// question is checked against what the agent asked, as the phone was shown.
 	records          func(paneID string) question.Record
@@ -127,10 +130,20 @@ func NewDispatcher(client backend.Backend, state *State, journal *activity.Journ
 	return dispatcher
 }
 
+// SetHerdrStarter gives the dispatcher the way to start Herdr when a session
+// is started from the phone while Herdr isn't running.
+func (d *Dispatcher) SetHerdrStarter(starter *herdrstart.Starter) {
+	d.herdrStarter = starter
+	if d.lifecycle != nil {
+		d.lifecycle.starter = starter
+	}
+}
+
 func (d *Dispatcher) SetProfiles(resolver *profiles.Resolver) {
 	d.profiles = resolver
 	d.lifecycle = NewLifecycle(d.herdr, resolver)
 	d.lifecycle.state = d.state
+	d.lifecycle.starter = d.herdrStarter
 	d.state.mu.Lock()
 	d.state.onInventory = func(agents []*AgentState) {
 		targets := make([]profiles.PaneIdentity, 0, len(agents))
@@ -981,6 +994,10 @@ func (d *Dispatcher) failErr(requestID, action, paneID string, err error) *Comma
 		phase = "not_started"
 		public = "The new terminal on the laptop is asking \u201c" + asking.Question + "\u201d. Answer it there, then start again"
 		data = map[string]any{"shell_question": asking.Question}
+	case errors.Is(err, herdrstart.ErrCouldNotStart):
+		phase = "not_started"
+		public = "Herdr is not running on the laptop and could not be started"
+		data = map[string]any{"code": "herdr_not_started"}
 	case errors.Is(err, herdr.ErrPartiallyApplied):
 		phase = "dispatched_unknown"
 		public = "Part of the command already reached the agent; review it before retrying"

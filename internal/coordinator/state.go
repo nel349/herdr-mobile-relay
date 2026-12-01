@@ -109,6 +109,9 @@ type State struct {
 	topologyRetries    uint64
 	blockedEventSeq    uint64
 	customAnswers      map[string]map[string]string
+	// herdrStartable is whether this relay starts Herdr when a session is
+	// started from the phone, which changes what "not running" asks of the user.
+	herdrStartable bool
 }
 
 type pendingEvent struct {
@@ -232,6 +235,14 @@ func (s *State) InventoryReady() bool {
 	return s.inventoryReady
 }
 
+// SetHerdrStartable records whether this relay starts Herdr when a session
+// is started from the phone.
+func (s *State) SetHerdrStartable(startable bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.herdrStartable = startable
+}
+
 func (s *State) MarkInventoryFailure(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -247,6 +258,9 @@ func (s *State) MarkInventoryFailure(err error) {
 	if errors.As(err, &cliErr) && cliErr.Code == "server_not_running" {
 		s.inventoryErrorCode = "server_not_running"
 		s.inventoryMessage = "Herdr is not running on this computer. Start it with `herdr`."
+		if s.herdrStartable {
+			s.inventoryMessage = "Herdr is not running on this computer. Starting a session from the phone starts it."
+		}
 		return
 	}
 	s.inventoryErrorCode = "command_failed"

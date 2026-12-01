@@ -12,6 +12,7 @@ import (
 
 	"github.com/0cv/herdr-mobile-relay/internal/backend"
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
+	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
 	"github.com/0cv/herdr-mobile-relay/internal/hermesprofiles"
 	"github.com/0cv/herdr-mobile-relay/internal/profiles"
 )
@@ -66,6 +67,9 @@ type Lifecycle struct {
 	profiles     *profiles.Resolver
 	home         string
 	waitForRetry func(context.Context, time.Duration) bool
+	// starter starts Herdr when a session is started while it isn't
+	// running; nil where the relay does not start it.
+	starter *herdrstart.Starter
 }
 
 func NewLifecycle(client backend.Backend, resolver *profiles.Resolver) *Lifecycle {
@@ -143,6 +147,11 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 	startupCtx, cancel := context.WithDeadline(ctx, startupDeadline)
 	defer cancel()
 
+	if l.starter != nil {
+		if _, err := l.starter.EnsureRunning(startupCtx); err != nil {
+			return StartResult{}, errors.Join(herdr.ErrNotStarted, err)
+		}
+	}
 	inventory, err := l.herdr.GetInventory(startupCtx)
 	if err != nil {
 		return StartResult{}, err

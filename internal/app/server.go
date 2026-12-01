@@ -37,6 +37,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/fsutil"
 	"github.com/0cv/herdr-mobile-relay/internal/hc"
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
+	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
 	"github.com/0cv/herdr-mobile-relay/internal/hermesprofiles"
 	"github.com/0cv/herdr-mobile-relay/internal/history"
 	"github.com/0cv/herdr-mobile-relay/internal/noecho"
@@ -125,6 +126,9 @@ type Server struct {
 	profiles         *profiles.Resolver
 	webH             *web.Handler
 	herdrC           backend.Backend
+	// herdrStarter starts Herdr when the relay starts and when a session is
+	// started from the phone; nil for the core backend, which runs its own.
+	herdrStarter     *herdrstart.Starter
 	kimiProcessBirth func(int) (string, error)
 	clipboardRead    func(context.Context) ([]byte, error)
 	clipboardWrite   func(context.Context, []byte) error
@@ -187,6 +191,24 @@ type Server struct {
 	historyTasks      *lifecycleTasks
 }
 
+// herdrLaunchWait bounds the wait for a Herdr started with the relay.
+const herdrLaunchWait = 30 * time.Second
+
+// startHerdrAtLaunch starts Herdr when the relay starts and nothing answers,
+// so after the laptop restarts the phone finds its sessions without anyone
+// opening Herdr. After that only a session started from the phone starts it,
+// so a Herdr stopped on purpose stays stopped.
+func (s *Server) startHerdrAtLaunch(ctx context.Context) {
+	if s.herdrStarter == nil {
+		return
+	}
+	launchCtx, cancel := context.WithTimeout(ctx, herdrLaunchWait)
+	defer cancel()
+	if _, err := s.herdrStarter.EnsureRunning(launchCtx); err != nil && ctx.Err() == nil {
+		s.logger.Warn("herdr was not started with the relay", "error", err)
+	}
+}
+
 func newBackend(cfg *config.Config) backend.Backend {
 	if cfg.Backend == "hc" {
 		return hc.New(cfg.SocketPath)
@@ -201,6 +223,12 @@ func New(cfg *config.Config, version, revision string, logger *slog.Logger) *Ser
 	_, clipboardRead, _ := clipboard.Reader()
 	pollInterval := time.Duration(cfg.PollInterval * float64(time.Second))
 	poller := coordinator.NewPoller(herdrClient, state, pollInterval, logger)
+	var herdrStarter *herdrstart.Starter
+	if cfg.Backend != "hc" {
+		herdrStarter = herdrstart.New(cfg.HerdrBin, cfg.SocketPath, cfg.ConfigHome, logger)
+		herdrStarter.OnStarted(poller.Wake)
+		state.SetHerdrStartable(herdrStarter.CanStart())
+	}
 
 	home, _ := os.UserHomeDir()
 	hostname, _ := os.Hostname()
@@ -291,6 +319,7 @@ func New(cfg *config.Config, version, revision string, logger *slog.Logger) *Ser
 		speechRemove:        speech.Remove,
 		speechLanguages:     speechLanguages,
 		herdrC:              herdrClient,
+		herdrStarter:        herdrStarter,
 		paneSizeM:           paneSizeM,
 		profiles:            profResolver,
 		sessions:            sessResolver,
@@ -683,6 +712,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	s.dispatcher = coordinator.NewDispatcher(s.herdrC, s.state, s.journal, s.logger)
 	s.dispatcher.SetRecords(s.openAsked)
+	s.dispatcher.SetHerdrStarter(s.herdrStarter)
 	s.dispatcher.SetProfiles(s.profiles)
 	s.dispatcher.SetBroadcast(s.broadcastCommitted)
 	s.dispatcher.SetWakePoll(func() { s.poller.Wake() })
@@ -1438,6 +1468,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	s.hybrid = s.startHybridTransport(ctx)
 	startBackground(func() { s.pushM.Run(ctx) })
+	startBackground(func() { s.startHerdrAtLaunch(ctx) })
 	startBackground(func() { s.poller.Run(ctx) })
 	startBackground(func() { s.herdrC.RunCapabilityRefresh(ctx, 30*time.Second) })
 	startBackground(func() { s.poller.RunEvents(ctx) })
