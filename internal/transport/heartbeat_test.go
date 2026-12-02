@@ -45,8 +45,7 @@ func TestHeartbeatUsesEncryptionAndRejectsReplay(t *testing.T) {
 		go hub.writePump(client)
 		readDone := make(chan struct{})
 		go func() {
-			hub.readPump(client)
-			hub.removeClient(client)
+			hub.removeClient(client, hub.readPump(client))
 			close(readDone)
 		}()
 		ping, err := peer.seal([]byte(`{"type":"ping"}`))

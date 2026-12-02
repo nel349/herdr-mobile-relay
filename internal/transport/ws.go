@@ -243,7 +243,7 @@ func (h *Hub) Serve(parent context.Context, conn FrameConn) {
 	if h.closing || client.ctx.Err() != nil {
 		h.mu.Unlock()
 		h.register.Unlock()
-		h.removeClient(client)
+		h.removeClient(client, "the relay was closing as it connected")
 		conn.CloseNow()
 		<-client.done
 		return
@@ -253,33 +253,41 @@ func (h *Hub) Serve(parent context.Context, conn FrameConn) {
 	h.register.Unlock()
 
 	h.logger.Info("client connected", "client_id", clientID, "transport", client.transport)
-	h.readPump(client)
-	h.removeClient(client)
+	reason := h.readPump(client)
+	h.removeClient(client, reason)
 	conn.Close(CloseNormal, "")
 	<-client.done
 }
 
-func (h *Hub) readPump(client *ClientConn) {
+// readPump reads the client's messages until the connection ends, and says why it ended.
+func (h *Hub) readPump(client *ClientConn) string {
 	for {
 		data, err := client.conn.ReadFrame(client.ctx)
 		if err != nil {
 			if !errors.Is(err, ErrFrameConnClosed) && client.ctx.Err() == nil {
 				client.logger.Debug("read error", "error", err)
 			}
-			return
+			switch {
+			case client.ctx.Err() != nil:
+				return "the relay ended it"
+			case errors.Is(err, ErrFrameConnClosed):
+				return "the other side closed it"
+			default:
+				return "reading from it failed: " + err.Error()
+			}
 		}
 		if client.secure != nil {
 			data, err = client.secure.open(data)
 			if err != nil {
 				client.logger.Debug("encrypted frame rejected", "error", err)
-				return
+				return "it sent a frame that does not decrypt"
 			}
 		}
 		message, err := decodeWebSocketMessage(data)
 		if err != nil {
 			if client.secure != nil {
 				client.logger.Debug("invalid encrypted message rejected")
-				return
+				return "it sent an encrypted message that is not valid"
 			}
 			continue
 		}
@@ -365,7 +373,7 @@ func (h *Hub) writePump(client *ClientConn) {
 			data, err = client.secure.seal(data)
 			if err != nil {
 				client.logger.Debug("encrypt failed, evicting", "error", err)
-				h.removeClient(client)
+				h.removeClient(client, "encrypting a message for it failed: "+err.Error())
 				return
 			}
 		}
@@ -374,7 +382,7 @@ func (h *Hub) writePump(client *ClientConn) {
 		cancel()
 		if err != nil {
 			client.logger.Debug("write failed, evicting", "error", err)
-			h.removeClient(client)
+			h.removeClient(client, "a write to it failed or took longer than "+wsSendTimeout.String()+": "+err.Error())
 			return
 		}
 	}
@@ -568,7 +576,7 @@ func (h *Hub) deliver(client *ClientConn, data []byte, kind string, replaceable 
 			"queued_items", client.buf.Len(), "queued_bytes", client.buf.Bytes(),
 			"queued_types", client.buf.queuedTypes())
 		h.slowClientEvictions.Add(1)
-		h.removeClient(client)
+		h.removeClient(client, "it read too slowly and its send buffer filled up")
 		return false
 	}
 }
@@ -644,7 +652,7 @@ func (h *Hub) DisconnectCredential(credentialID string, throughVersion uint64) i
 	h.register.Unlock()
 	for _, client := range clients {
 		client.conn.Close(CloseGoingAway, "device credential revoked")
-		h.removeClient(client)
+		h.removeClient(client, "its device credential was revoked")
 	}
 	return len(clients)
 }
@@ -678,14 +686,16 @@ func observeAtomicMax(target *atomic.Uint64, value uint64) {
 	}
 }
 
-func (h *Hub) removeClient(client *ClientConn) {
+// removeClient ends a client's connection once; reason, the first one given, is logged with it so
+// a dropped phone can be explained from the relay's log.
+func (h *Hub) removeClient(client *ClientConn, reason string) {
 	client.closeOne.Do(func() {
 		h.mu.Lock()
 		delete(h.clients, client.id)
 		h.mu.Unlock()
 		client.cancel()
 		client.buf.Close()
-		h.logger.Info("client disconnected", "client_id", client.id, "transport", client.transport)
+		h.logger.Info("client disconnected", "client_id", client.id, "transport", client.transport, "reason", reason)
 		if h.onDisconnect != nil {
 			h.onDisconnect(client)
 		}
@@ -743,7 +753,7 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	for _, client := range clients {
 		go func(c *ClientConn) {
 			c.conn.Close(CloseGoingAway, "server shutting down")
-			h.removeClient(c)
+			h.removeClient(c, "the relay is shutting down")
 		}(client)
 	}
 
