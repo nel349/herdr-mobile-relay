@@ -288,6 +288,31 @@ func (s *Server) runConversationFeed(feed *conversationFeed) {
 	}
 	s.runRecordedConversationFeed(feed)
 }
+
+// recordedResetReason says why a recorded conversation's new page cannot be sent as a batch of
+// changes and must reset the phone's view, or "" when it can.
+func recordedResetReason(previous, page conversation.BrowsePage, overlap bool, changed int) string {
+	switch {
+	case len(previous.Entries) > 0 && !overlap && len(page.Entries) > 0:
+		return "the new page shares no entry with the last"
+	case page.SourceRevision != previous.SourceRevision:
+		return "the record's revision changed"
+	case page.State != previous.State:
+		return "the record's state changed: " + string(previous.State) + " to " + string(page.State)
+	case page.State != conversation.BrowseReady && (changed > 0 || len(page.Entries) != len(previous.Entries)):
+		return "the record changed while not ready"
+	case page.Available != previous.Available || page.ReasonCode != previous.ReasonCode || page.Reason != previous.Reason:
+		return "whether the record is available changed"
+	case page.Diagnostics != previous.Diagnostics:
+		return "the record's diagnostics changed"
+	case recordedWindowRemoved(previous, page):
+		return "entries left the window"
+	case recordedPlanChanged(previous, page):
+		return "the plan changed"
+	}
+	return ""
+}
+
 func (s *Server) runRecordedConversationFeed(feed *conversationFeed) {
 	if watch := s.conversationB.NewDatabaseWatch(conversationScope(feed.agent)); watch != nil {
 		feed.mu.Lock()
@@ -333,9 +358,14 @@ func (s *Server) runRecordedConversationFeed(feed *conversationFeed) {
 						changed = append(changed, entry)
 					}
 				}
-				if !first && ((len(previous.Entries) > 0 && !overlap && len(page.Entries) > 0) || page.SourceRevision != previous.SourceRevision || page.State != previous.State || (page.State != conversation.BrowseReady && (len(changed) > 0 || len(page.Entries) != len(previous.Entries))) || page.Available != previous.Available || page.ReasonCode != previous.ReasonCode || page.Reason != previous.Reason || page.Diagnostics != previous.Diagnostics || recordedWindowRemoved(previous, page) || recordedPlanChanged(previous, page)) {
-					kind = "reset"
-					changed = nil
+				if !first {
+					if why := recordedResetReason(previous, page, overlap, len(changed)); why != "" {
+						// Every reset reloads the whole conversation on the phone, so each says
+						// why: a send that reloaded everything could not be explained (W98).
+						s.logger.Info("conversation feed reset", "pane_id", feed.agent.PaneID, "reason", why)
+						kind = "reset"
+						changed = nil
+					}
 				}
 				if first || kind == "reset" || len(changed) > 0 {
 					feed.publish(conversationBatch{Kind: kind, SourceRevision: page.SourceRevision, Sequence: seq, Entries: changed, Remove: []string{}, State: "recorded", Capabilities: capabilities})
@@ -417,6 +447,19 @@ func (s *Server) conversationFeedPage(client *transport.ClientConn, inbound prot
 	page.LiveState = "recorded"
 	return page, err
 }
+
+// updatesResetReason says why a phone asking for updates must start over, or "" when the batches
+// after what it has can be sent.
+func updatesResetReason(askedRevision, revision string, after uint64, batches []conversationBatch) string {
+	switch {
+	case askedRevision != revision:
+		return "the phone asked about another revision of the record"
+	case len(batches) > 0 && after+1 < batches[0].Sequence:
+		return "the phone is further behind than the batches kept"
+	}
+	return ""
+}
+
 func (s *Server) handleConversationUpdates(client *transport.ClientConn, inbound protocol.Inbound) {
 	action := "get_conversation_updates"
 	s.conversationLiveMu.Lock()
@@ -453,7 +496,9 @@ func (s *Server) handleConversationUpdates(client *transport.ClientConn, inbound
 	for {
 		feed.mu.Lock()
 		batch := conversationBatch{Kind: "heartbeat", SourceRevision: feed.revision, Sequence: feed.sequence, Entries: []conversation.Entry{}, Remove: []string{}, Capabilities: feed.capabilities}
-		if inbound.SourceRevision != feed.revision || len(feed.batches) > 0 && inbound.After+1 < feed.batches[0].Sequence {
+		if why := updatesResetReason(inbound.SourceRevision, feed.revision, inbound.After, feed.batches); why != "" {
+			// The phone reloads the whole conversation on a reset, so each says why (W98).
+			s.logger.Info("conversation updates reset", "pane_id", inbound.PaneID, "reason", why, "asked_after", inbound.After, "sequence", feed.sequence)
 			batch.Kind = "reset"
 		} else {
 			for _, item := range feed.batches {
