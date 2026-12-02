@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"time"
@@ -168,7 +169,7 @@ func (b *Browser) readClaudeChainCursorPage(ctx context.Context, request BrowseR
 		return b.claudeChainValidationPendingPage(request.Scope, chainContext, request.Cursor), nil
 	}
 	if lineageFailed {
-		return browseFailure(true, "source_changed", "The conversation source changed while history was being browsed.", browseErrorFor("source_changed", "The conversation source changed while history was being browsed.", false)), nil
+		return refusedHistory("a failed evidence compaction of the segment", "segment", segmentIndex), nil
 	}
 	preparedSegment := segmentIndex < len(view.prepared) && view.prepared[segmentIndex]
 	if !preparedSegment {
@@ -185,7 +186,7 @@ func (b *Browser) readClaudeChainCursorPage(ctx context.Context, request BrowseR
 			} else if errors.Is(err, errClaudeChainValidationPending) {
 				return b.claudeChainValidationPendingPage(request.Scope, chainContext, request.Cursor), nil
 			} else {
-				return browseFailure(true, "source_changed", "The conversation source changed while history was being browsed.", browseErrorFor("source_changed", "The conversation source changed while history was being browsed.", false)), nil
+				return refusedHistory("the segment failed validation", "segment", segmentIndex, "error", err.Error()), nil
 			}
 		}
 	}
@@ -1700,7 +1701,7 @@ func (b *Browser) claudeChainSourceFailure(ctx context.Context, err error) Brows
 		return browseFailure(true, "request_cancelled", "History request was cancelled.", browseErrorFor("request_cancelled", "History request was cancelled.", true))
 	}
 	if errors.Is(err, errRecentProjectionChanged) || err != nil {
-		return browseFailure(true, "source_changed", "The conversation source changed while history was being browsed.", browseErrorFor("source_changed", "The conversation source changed while history was being browsed.", false))
+		return refusedHistory("the source changed while it was read", "error", err.Error())
 	}
 	return browseFailure(true, "source_unavailable", "The conversation source could not be read.", browseErrorFor("source_unavailable", "The conversation source could not be read.", true))
 }
@@ -1893,7 +1894,7 @@ func (b *Browser) startClaudeChainJob(scope BrowseScope, chain *claudeChainConte
 		return nil, &page
 	}
 	if err != nil {
-		page := browseFailure(true, "source_changed", "The conversation source changed while history was being browsed.", browseErrorFor("source_changed", "The conversation source changed while history was being browsed.", false))
+		page := refusedHistory("the segment's file could not be opened", "error", err.Error())
 		return nil, &page
 	}
 	if source.revision != segment.FileRevision || source.end < segment.CapturedEnd ||
@@ -1901,7 +1902,9 @@ func (b *Browser) startClaudeChainJob(scope BrowseScope, chain *claudeChainConte
 			(segment.SourceModTime != 0 && source.info.ModTime().UnixNano() != segment.SourceModTime ||
 				segment.SourceChangeToken != "" && fileChangeToken(source.info) != segment.SourceChangeToken) {
 		source.close()
-		page := browseFailure(true, "source_changed", "The conversation source changed while history was being browsed.", browseErrorFor("source_changed", "The conversation source changed while history was being browsed.", false))
+		page := refusedHistory("the segment's file differs from the one browsed",
+			"same_revision", source.revision == segment.FileRevision, "file_end", source.end, "captured_end", segment.CapturedEnd,
+			"same_mod_time", segment.SourceModTime == 0 || source.info.ModTime().UnixNano() == segment.SourceModTime)
 		return nil, &page
 	}
 	// A chain job indexes only the descriptor's captured end. The file may have
@@ -2315,4 +2318,13 @@ func (b *Browser) claudeChainCursor(scope BrowseScope, chain *claudeChainContext
 		SnapshotID: view.snapshotID, ChainID: view.id, Segment: &segmentIndex,
 		ChainOffset: byteBoundary, Boundary: browseOffset(boundary), ExpiresAt: time.Now().Add(b.options.CursorTTL).Unix(),
 	})
+}
+
+// refusedHistory is the source_changed answer, logged with why it was given: the phone can only
+// open the conversation again, and without the reason a refusal that repeats cannot be traced
+// (Whistle W100, 1 Dec 2026).
+func refusedHistory(why string, detail ...any) BrowsePage {
+	slog.Warn("conversation history refused: source_changed", append([]any{"why", why}, detail...)...)
+	message := "The conversation source changed while history was being browsed."
+	return browseFailure(true, "source_changed", message, browseErrorFor("source_changed", message, false))
 }
