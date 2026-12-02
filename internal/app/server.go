@@ -2412,7 +2412,8 @@ func (s *Server) handleConversationHistory(client *transport.ClientConn, inbound
 		})
 	}
 	if historyErr != nil {
-		s.logger.Warn("conversation history read failed", "pane_id", inbound.PaneID)
+		s.logger.Warn("conversation history read failed", "pane_id", inbound.PaneID, "error", historyErr,
+			"live_view", inbound.Observe, "older_page", inbound.Cursor != "", "retry", inbound.Retry)
 		s.sendCommandResult(client, inbound.RequestID, action, false, "failed", "Conversation history could not be read", inbound.PaneID, nil)
 		return
 	}
