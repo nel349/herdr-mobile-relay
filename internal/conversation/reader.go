@@ -477,7 +477,7 @@ func findSessionInAnyProject(roots []string, filename string, folders []string) 
 	for _, root := range roots {
 		for _, projectDir := range projectDirectories(root, "", "") {
 			path := containedRegularFile(filepath.Join(projectDir, filename), root)
-			if path != "" && recordWrittenIn(path, folders) {
+			if path != "" && (recordWrittenIn(path, folders) || recordFolderGone(path)) {
 				found = append(found, Location{Path: path, Root: root})
 			}
 		}
@@ -491,15 +491,16 @@ func findSessionInAnyProject(roots []string, filename string, folders []string) 
 // recordTail is how much of a record's end is read for the folder its entries were written in.
 const recordTail = 256 << 10
 
-func recordWrittenIn(path string, folders []string) bool {
+// recordTailBytes is the end of a record, or nil when it cannot be read.
+func recordTailBytes(path string) []byte {
 	file, err := os.Open(path)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return false
+		return nil
 	}
 	offset := info.Size() - recordTail
 	if offset < 0 {
@@ -507,6 +508,35 @@ func recordWrittenIn(path string, folders []string) bool {
 	}
 	tail := make([]byte, info.Size()-offset)
 	if _, err := file.ReadAt(tail, offset); err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	return tail
+}
+
+// recordCWD finds each "cwd" a record's entries were written in.
+var recordCWD = regexp.MustCompile(`"cwd":("(?:[^"\\]|\\.)*")`)
+
+// recordFolderGone reports whether the folder a record's newest entry was written in no longer
+// exists. Such a session was moved or reopened elsewhere, as when Herdr reopens it after its
+// folder was deleted; Herdr names the session by its id, so its record is its own (W94, 1 Dec
+// 2026: a session reopened in the home folder after its folder was removed showed nothing). A
+// record whose folder still exists stays someone else's, whatever its id.
+func recordFolderGone(path string) bool {
+	matches := recordCWD.FindAllSubmatch(recordTailBytes(path), -1)
+	if len(matches) == 0 {
+		return false
+	}
+	var folder string
+	if err := json.Unmarshal(matches[len(matches)-1][1], &folder); err != nil || !filepath.IsAbs(folder) {
+		return false
+	}
+	_, err := os.Stat(folder)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func recordWrittenIn(path string, folders []string) bool {
+	tail := recordTailBytes(path)
+	if tail == nil {
 		return false
 	}
 	for _, folder := range folders {

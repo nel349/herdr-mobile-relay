@@ -679,9 +679,11 @@ func TestClaudeConversationFollowsARenamedFolder(t *testing.T) {
 	writeRows(t, filepath.Join(projects, "-work-feint", testSessionID+".jsonl"),
 		map[string]any{"type": "assistant", "uuid": "a", "cwd": "/work/feint", "message": map[string]any{"content": "said before and after the rename"}},
 		map[string]any{"type": "system", "subtype": "turn_duration", "uuid": "b", "cwd": "/work/afl"})
-	// A record under another project that never names this folder is someone else's.
-	writeRows(t, filepath.Join(projects, "-work-other", "223e4567-e89b-12d3-a456-426614174000.jsonl"),
-		map[string]any{"type": "assistant", "uuid": "c", "cwd": "/work/other", "message": map[string]any{"content": "not this one"}})
+	// A record under another project that never names this folder, and names one that is still
+	// there, is someone else's.
+	other := t.TempDir()
+	writeRows(t, filepath.Join(projects, claudeProjectName(other), "223e4567-e89b-12d3-a456-426614174000.jsonl"),
+		map[string]any{"type": "assistant", "uuid": "c", "cwd": other, "message": map[string]any{"content": "not this one"}})
 	if got := reader.LocateWithProject("claude", ProjectContext{CWD: "/work/afl"}, "223e4567-e89b-12d3-a456-426614174000"); got.Path != "" {
 		t.Fatalf("a record that never names the folder was taken: %q", got.Path)
 	}
@@ -704,8 +706,12 @@ func TestClaudeConversationFollowsARenamedFolderIntoASubfolder(t *testing.T) {
 	writeRows(t, filepath.Join(projects, "-work-feint", testSessionID+".jsonl"),
 		map[string]any{"type": "assistant", "uuid": "a", "cwd": "/work/feint", "message": map[string]any{"content": "said before the rename"}},
 		map[string]any{"type": "system", "subtype": "turn_duration", "uuid": "b", "cwd": "/work/afl/world"})
-	writeRows(t, filepath.Join(projects, "-work-other", "223e4567-e89b-12d3-a456-426614174000.jsonl"),
-		map[string]any{"type": "assistant", "uuid": "c", "cwd": "/work/aflx", "message": map[string]any{"content": "not this one"}})
+	lookalike := filepath.Join(t.TempDir(), "aflx")
+	if err := os.MkdirAll(lookalike, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeRows(t, filepath.Join(projects, claudeProjectName(lookalike), "223e4567-e89b-12d3-a456-426614174000.jsonl"),
+		map[string]any{"type": "assistant", "uuid": "c", "cwd": lookalike, "message": map[string]any{"content": "not this one"}})
 	if got := reader.LocateWithProject("claude", ProjectContext{CWD: "/work/afl"}, "223e4567-e89b-12d3-a456-426614174000"); got.Path != "" {
 		t.Fatalf("a record naming a lookalike folder was taken: %q", got.Path)
 	}
@@ -716,5 +722,34 @@ func TestClaudeConversationFollowsARenamedFolderIntoASubfolder(t *testing.T) {
 	}
 	if !page.Available || len(page.Entries) != 1 || page.Entries[0].Text != "said before the rename" {
 		t.Fatalf("page = %#v, want the record whose newest entries name a folder under the pane's", page)
+	}
+}
+
+// whistle-capture, 1 Dec 2026: a session whose folder was deleted was reopened by Herdr in the
+// home folder, by its id. Its record still names the deleted folder in every entry, so the
+// phone showed no messages. The folder is gone, so the record found by the session's id is its own.
+func TestClaudeConversationFollowsASessionWhoseFolderIsGone(t *testing.T) {
+	reader, home := testReader(t)
+	projects := filepath.Join(home, ".claude", "projects")
+	gone := filepath.Join(t.TempDir(), "capture-session")
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeRows(t, filepath.Join(projects, claudeProjectName(gone), testSessionID+".jsonl"),
+		map[string]any{"type": "assistant", "uuid": "a", "cwd": gone, "message": map[string]any{"content": "said in the folder since deleted"}})
+	if got := reader.LocateWithProject("claude", ProjectContext{CWD: home}, testSessionID); got.Path != "" {
+		t.Fatalf("while its folder is there, a record naming another folder was taken: %q", got.Path)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh reader, as the relay asks again once its brief memory of a miss has passed.
+	reader = NewReader(home)
+	page, err := reader.ReadFor("claude", home, testSessionID, "", 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Available || len(page.Entries) != 1 || page.Entries[0].Text != "said in the folder since deleted" {
+		t.Fatalf("page = %#v, want the record of the session whose folder is gone", page)
 	}
 }
