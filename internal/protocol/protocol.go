@@ -143,6 +143,7 @@ var actionCatalog = map[string]ActionMetadata{
 	"qr_code":                    readAction("qr_code"),
 	"read_pane":                  readAction("read_pane"),
 	"refresh_agents":             readAction("refresh_agents"),
+	"start_herdr":                mutateAction("start_herdr", false, true),
 	"register_app_origin":        mutateAction("register_app_origin", false, false),
 	"release_pane_size":          mutateAction("release_pane_size", true, false),
 	"rename_device":              mutateAction("rename_device", false, true),

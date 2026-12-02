@@ -209,6 +209,30 @@ func (s *Server) startHerdrAtLaunch(ctx context.Context) {
 	}
 }
 
+// startHerdrForPhone starts Herdr when the phone asks, as the relay does when it starts (W92):
+// with Herdr down and the laptop out of reach, the phone is the only way to bring it back, and
+// Herdr reopens every session it had. A Herdr already running is left alone.
+func (s *Server) startHerdrForPhone(ctx context.Context, requestID string) *coordinator.CommandResult {
+	result := &coordinator.CommandResult{RequestID: requestID, Action: "start_herdr", Phase: "failed"}
+	if s.herdrStarter == nil {
+		result.Error = "This relay does not start Herdr"
+		return result
+	}
+	startCtx, cancel := context.WithTimeout(ctx, herdrLaunchWait)
+	defer cancel()
+	started, err := s.herdrStarter.EnsureRunning(startCtx)
+	if err != nil {
+		s.logger.Warn("herdr was not started for the phone", "error", err)
+		result.Error = "Herdr could not be started on the laptop: " + err.Error()
+		return result
+	}
+	if s.poller != nil {
+		s.poller.Wake()
+	}
+	result.OK, result.Phase, result.Data = true, "completed", map[string]any{"started": started}
+	return result
+}
+
 func newBackend(cfg *config.Config) backend.Backend {
 	if cfg.Backend == "hc" {
 		return hc.New(cfg.SocketPath)
@@ -1312,6 +1336,10 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		case "refresh_agents":
 			s.requestAgentRefresh(client)
+		case "start_herdr":
+			result := s.startHerdrForPhone(ctx, inbound.RequestID)
+			s.recordWriteAudit(client, msg, result)
+			s.hub.Send(client, commandResultMessage(result))
 		case "webrtc_offer", "webrtc_ice", "webrtc_close":
 			s.handleWebRTCSignal(commandCtx, client, action, inbound.RequestID, msg)
 		default:
