@@ -5,6 +5,26 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-02
+
+The first release of the Whistle fork (nel349/herdr-mobile-relay), built on 0.25.0. Install it with `herdr plugin install nel349/herdr-mobile-relay`. It is published as a pre-release until it is on this fork's main branch.
+
+### Added
+
+- Claude's questions taken from its hook and its AskUserQuestion record; approval cards show the whole command; Claude's folder trust question reads as an approval.
+- Antigravity CLI 1.5.22's permission dialog reaches the phone, with the command it asks for.
+- The relay starts Herdr when it is not running, and the phone can start it.
+- Each agent's tab shells reachable from the phone, and `pane_split` to open one.
+- Conversations followed into subfolders, Claude's thinking that holds words, messages waiting in its queue, and messages typed while it works.
+- Uploads: code and config files as text under their own extension, videos read in parts, a sent picture answered back to its session; `create_directory` makes one new folder inside home.
+- Logs say why a phone disconnected, why a conversation's live view was reset, which check refused older history, and why a history read failed.
+
+### Changed
+
+- A long conversation's older pages load in seconds instead of half a minute.
+- After a restart, a session's last change is the time its record last changed, so recent sessions stay at the top.
+- Mobile device qualification runs only in upstream's repository, whose `xcode-27` runner a fork does not have.
+
 ### Fixed
 
 - Claude Code questions can be answered from the phone in a named session, or

@@ -485,9 +485,11 @@ jobs:
 
   mobile:
     name: Mobile device CI
+    # Runs on upstream's own xcode-27 runner, which a fork does not have.
     if: >-
+      github.repository == '0cv/herdr-mobile-relay' && (
       (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
-      (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'dev'))
+      (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'dev')))
     needs: [release, mobile-host-check, mobile-inspection-check, mobile-unit-aggregate]
     uses: ./.github/workflows/mobile-ci.yml
     with:
