@@ -24,6 +24,7 @@ import (
 
 	herdrmobilerelay "github.com/0cv/herdr-mobile-relay"
 	"github.com/0cv/herdr-mobile-relay/internal/activity"
+	"github.com/0cv/herdr-mobile-relay/internal/agentmail"
 	"github.com/0cv/herdr-mobile-relay/internal/agentroots"
 	"github.com/0cv/herdr-mobile-relay/internal/appdeploy"
 	"github.com/0cv/herdr-mobile-relay/internal/audit"
@@ -52,6 +53,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/slashcmd"
 	"github.com/0cv/herdr-mobile-relay/internal/speech"
 	"github.com/0cv/herdr-mobile-relay/internal/support"
+	"github.com/0cv/herdr-mobile-relay/internal/tailscaleserve"
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
 	relayupdate "github.com/0cv/herdr-mobile-relay/internal/update"
 	"github.com/0cv/herdr-mobile-relay/internal/upload"
@@ -1481,6 +1483,8 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("/ws", s.hub.HandleWebSocket)
+	// agent-mail from the owner's other computers, accepted only from their own Tailscale account.
+	mux.Handle("POST /mail", agentmail.New(agentmail.DefaultOptions(tailscaleserve.OwnerLogin, s.logger)))
 	mux.HandleFunc("/", s.handleRoot)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !canonicalHTTPPath(r.URL.Path) {

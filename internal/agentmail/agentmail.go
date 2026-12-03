@@ -1,0 +1,290 @@
+// Package agentmail receives agent-mail from the owner's other computers.
+//
+// agent-mail lets coding agent sessions message each other. On one computer a message is written
+// straight into the receiving session's inbox, a private folder (~/.agent-mail/<session>/inbox).
+// Between computers it is posted here, to the relay of the receiving computer, over the tailnet:
+// Tailscale Serve forwards it and names the sender's Tailscale account in Tailscale-User-Login,
+// replacing any value the sender put there. A message is accepted only when that account is the
+// one that owns this computer, so only the owner's own devices can deliver, never shared or
+// tagged ones.
+//
+// The relay listens only on this computer, so a request that skips Tailscale can only come from
+// this computer; that is the one path where the account is not checked by Tailscale.
+package agentmail
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+const (
+	// MaxRequestBytes bounds a whole request; a message is a short summary.
+	MaxRequestBytes = 64 << 10
+	maxSubject      = 200
+	maxName         = 64
+	// PerMinute bounds how many messages this computer accepts in a minute.
+	PerMinute = 60
+	ownerTTL  = 5 * time.Minute
+)
+
+// Secrets never travel in mail: the same patterns `send` refuses.
+var secret = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{32,}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.|[#&?]setup=[0-9a-f]{16,}|tskey-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{36}`)
+
+var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// Options says where mail goes and how the owner is known.
+type Options struct {
+	// Root is the mail folder, ~/.agent-mail. Mail is accepted only once agent-mail is set up
+	// there (Root/bin exists), which whistle setup does.
+	Root string
+	// OffFlag exists when the owner turned agent-mail off (whistle mail off).
+	OffFlag string
+	// OwnerLogin reports the Tailscale login that owns this computer.
+	OwnerLogin func() (string, error)
+	Now        func() time.Time
+	Logger     *slog.Logger
+}
+
+// DefaultOptions follows the agent-mail scripts: AGENT_MAIL_HOME or ~/.agent-mail, and the
+// switch under XDG_CONFIG_HOME or ~/.config.
+func DefaultOptions(ownerLogin func() (string, error), logger *slog.Logger) Options {
+	home, _ := os.UserHomeDir()
+	root := os.Getenv("AGENT_MAIL_HOME")
+	if root == "" {
+		root = filepath.Join(home, ".agent-mail")
+	}
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		config = filepath.Join(home, ".config")
+	}
+	return Options{
+		Root:       root,
+		OffFlag:    filepath.Join(config, "whistle", "agent-mail-off"),
+		OwnerLogin: ownerLogin,
+		Now:        time.Now,
+		Logger:     logger,
+	}
+}
+
+// Handler serves POST /mail.
+type Handler struct {
+	opts Options
+
+	mu          sync.Mutex
+	owner       string
+	ownerAt     time.Time
+	windowStart time.Time
+	windowCount int
+}
+
+func New(opts Options) *Handler {
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	return &Handler{opts: opts}
+}
+
+// Message is the request body.
+type Message struct {
+	To      string `json:"to"`
+	From    string `json:"from"`
+	Subject string `json:"subject"`
+	Body    string `json:"body"`
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		reply(w, http.StatusMethodNotAllowed, "mail is sent with POST")
+		return
+	}
+	sender := strings.TrimSpace(r.Header.Get("Tailscale-User-Login"))
+	if sender == "" {
+		reply(w, http.StatusForbidden, "mail is accepted only through Tailscale, from your own devices")
+		return
+	}
+	owner, err := h.ownerLogin(false)
+	if err != nil {
+		h.opts.Logger.Warn("agent-mail cannot tell who owns this computer", "error", err)
+		reply(w, http.StatusServiceUnavailable, "this computer cannot check the sender: Tailscale is not running or signed in")
+		return
+	}
+	if !strings.EqualFold(sender, owner) {
+		// The owner may have signed in again as someone else: look once more before refusing.
+		if owner, err = h.ownerLogin(true); err != nil || !strings.EqualFold(sender, owner) {
+			reply(w, http.StatusForbidden, "mail is accepted only from devices of this computer's own Tailscale account")
+			return
+		}
+	}
+	if _, err := os.Stat(h.opts.OffFlag); err == nil {
+		reply(w, http.StatusForbidden, "agent-mail is off on this computer (whistle mail on turns it on)")
+		return
+	}
+	if info, err := os.Stat(filepath.Join(h.opts.Root, "bin")); err != nil || !info.IsDir() {
+		reply(w, http.StatusNotFound, "agent-mail is not set up on this computer (the Whistle install line sets it up)")
+		return
+	}
+	if !h.allow() {
+		reply(w, http.StatusTooManyRequests, "too many messages this minute; try again shortly")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var msg Message
+	if err := decoder.Decode(&msg); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			reply(w, http.StatusRequestEntityTooLarge, "the message is too long; mail carries short summaries")
+			return
+		}
+		reply(w, http.StatusBadRequest, "the message is not valid JSON with to, from, subject and body")
+		return
+	}
+	if problem := msg.check(); problem != "" {
+		reply(w, http.StatusBadRequest, problem)
+		return
+	}
+	if secret.MatchString(msg.Body) || secret.MatchString(msg.Subject) {
+		reply(w, http.StatusUnprocessableEntity, "the message looks like it holds a secret (a key, token or pairing link); mail carries summaries and file paths only")
+		return
+	}
+	path, err := h.deliver(msg, sender)
+	if err != nil {
+		h.opts.Logger.Warn("agent-mail could not deliver", "to", msg.To, "error", err)
+		reply(w, http.StatusInternalServerError, "the message could not be written to the inbox")
+		return
+	}
+	h.opts.Logger.Info("agent-mail delivered", "to", msg.To, "from", msg.From, "file", filepath.Base(path))
+	reply(w, http.StatusCreated, "delivered to "+msg.To)
+}
+
+func (h *Handler) ownerLogin(refresh bool) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.opts.Now()
+	if !refresh && h.owner != "" && now.Sub(h.ownerAt) < ownerTTL {
+		return h.owner, nil
+	}
+	if refresh && h.owner != "" && now.Sub(h.ownerAt) < 30*time.Second {
+		return h.owner, nil
+	}
+	if h.opts.OwnerLogin == nil {
+		return "", errors.New("no owner lookup")
+	}
+	login, err := h.opts.OwnerLogin()
+	if err != nil {
+		return "", err
+	}
+	h.owner, h.ownerAt = login, now
+	return login, nil
+}
+
+func (h *Handler) allow() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.opts.Now()
+	if now.Sub(h.windowStart) >= time.Minute {
+		h.windowStart, h.windowCount = now, 0
+	}
+	if h.windowCount >= PerMinute {
+		return false
+	}
+	h.windowCount++
+	return true
+}
+
+func (m Message) check() string {
+	if !validSession(m.To) {
+		return "to must be a session name: up to 64 characters, without /, .., @, -- or control characters"
+	}
+	from, machine, remote := strings.Cut(m.From, "@")
+	if !validSession(from) || remote && !machineName.MatchString(machine) {
+		return "from must be <session>@<machine>, the sender's session and its Tailscale name"
+	}
+	if !remote {
+		return "from must name the sending machine: <session>@<machine>"
+	}
+	if len(m.Subject) > maxSubject || strings.ContainsFunc(m.Subject, unicode.IsControl) {
+		return "subject must be one line of up to 200 characters"
+	}
+	if strings.TrimSpace(m.Body) == "" {
+		return "the message has no body"
+	}
+	return ""
+}
+
+func validSession(name string) bool {
+	if name == "" || len(name) > maxName || strings.TrimSpace(name) != name {
+		return false
+	}
+	if strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\@`) || strings.Contains(name, "..") || strings.Contains(name, "--") {
+		return false
+	}
+	return !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// deliver writes the message into the session's inbox: a private folder and file, written to a
+// temporary name and renamed, so a watching session never reads half a message.
+func (h *Handler) deliver(msg Message, sender string) (string, error) {
+	inbox := filepath.Join(h.opts.Root, msg.To, "inbox")
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		return "", err
+	}
+	for _, dir := range []string{h.opts.Root, filepath.Join(h.opts.Root, msg.To), inbox} {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return "", err
+		}
+	}
+	now := h.opts.Now().UTC()
+	suffix := make([]byte, 3)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s-%s-from-%s.md", now.Format("2006-01-02T150405Z"), hex.EncodeToString(suffix), msg.From)
+	content := fmt.Sprintf("---\nfrom: %s\nto: %s\nsubject: %s\nsent: %s\nreply-to: %s\nsender-account: %s (checked by Tailscale)\n---\n\n%s\n",
+		msg.From, msg.To, msg.Subject, now.Format(time.RFC3339), msg.From, sender, strings.TrimRight(msg.Body, "\n"))
+	tmp, err := os.CreateTemp(inbox, ".tmp-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if _, err := tmp.WriteString(content); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	path := filepath.Join(inbox, name)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func reply(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": code < 300, "message": message})
+}

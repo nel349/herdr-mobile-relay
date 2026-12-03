@@ -334,3 +334,42 @@ func result(err error) (int, error) {
 	}
 	return 1, err
 }
+
+// OwnerLogin returns the Tailscale login of the account that owns this machine, as Tailscale
+// itself reports it. Tailscale Serve puts the same kind of login on every request it forwards
+// (Tailscale-User-Login), so comparing the two tells whether a request comes from the owner's
+// own devices.
+func OwnerLogin() (string, error) {
+	c, err := resolve()
+	if err != nil {
+		return "", err
+	}
+	output, err := c.output("status", "--json")
+	if err != nil {
+		return "", err
+	}
+	return ownerLoginFromStatus(output)
+}
+
+func ownerLoginFromStatus(output []byte) (string, error) {
+	var st struct {
+		BackendState string `json:"BackendState"`
+		Self         struct {
+			UserID json.Number `json:"UserID"`
+		} `json:"Self"`
+		User map[string]struct {
+			LoginName string `json:"LoginName"`
+		} `json:"User"`
+	}
+	if err := json.Unmarshal(output, &st); err != nil {
+		return "", fmt.Errorf("invalid tailscale status --json: %w", err)
+	}
+	if st.BackendState != "Running" {
+		return "", fail(Stopped, "Tailscale is not logged in or running (BackendState: %q)", st.BackendState)
+	}
+	login := strings.TrimSpace(st.User[st.Self.UserID.String()].LoginName)
+	if login == "" {
+		return "", fmt.Errorf("tailscale status names no owner for this machine")
+	}
+	return login, nil
+}

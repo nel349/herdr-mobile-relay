@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.3] - 2026-12-03
+
+### Added
+
+- agent-mail from your other computers: `POST /mail` writes a message from a coding agent on another of your computers into a session's private inbox (`~/.agent-mail/<session>/inbox`). It is accepted only through Tailscale Serve and only from this computer's own Tailscale account, never from shared or tagged devices; only while agent-mail is set up and on; for valid session names, short messages without secrets, at most 60 a minute. Whistle's setup publishes only this route, on tailnet port 8442.
+
 ## [0.25.2] - 2026-12-02
 
 The first release of the Whistle fork (nel349/herdr-mobile-relay), built on 0.25.0. Install it with `herdr plugin install nel349/herdr-mobile-relay`. It is published as a pre-release until it is on this fork's main branch.
