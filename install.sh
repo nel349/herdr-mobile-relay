@@ -148,6 +148,43 @@ resolve_asset_url() {
         '
 }
 
+# The commit a tag names, from `git ls-remote` output for refs/tags/<tag> and
+# refs/tags/<tag>^{}: an annotated tag's own line names the tag object, so the
+# peeled ^{} line, the commit, wins when present.
+resolve_ls_remote_revision() {
+    printf '%s\n' "$1" | awk -v tag="refs/tags/$2" '
+        $2 == tag "^{}" { peeled = $1 }
+        $2 == tag { plain = $1 }
+        END { if (peeled != "") print peeled; else if (plain != "") print plain }
+    '
+}
+
+# Resolves the tag with Git over HTTPS when Git is here (Herdr clones plugins
+# with it), so a public release never spends GitHub's API limit of 60 requests
+# an hour per address. Git is not required: without it, the API is asked.
+resolve_tag_with_git() {
+    [ -z "$herdr_download_token" ] || return 1
+    command -v git >/dev/null 2>&1 || return 1
+    ls_remote=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false run_with_timeout 60 \
+        git -c credential.helper= ls-remote "https://github.com/${REPO}.git" \
+        "refs/tags/$1" "refs/tags/$1^{}" 2>/dev/null) || return 1
+    resolve_ls_remote_revision "$ls_remote" "$1"
+}
+
+# Says why the GitHub API refused: its hourly limit, or access to the repository.
+explain_api_failure() {
+    limit=$(download_release https://api.github.com/rate_limit - application/vnd.github+json 2>/dev/null |
+        tr -d '\n\r\t ' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\)[^}]*"reset":\([0-9]*\).*/\1 \2/p') || limit=
+    case "$limit" in
+        "0 "*)
+            reset=${limit#0 }
+            at=$(date -u -r "$reset" +%H:%M 2>/dev/null || date -u -d "@$reset" +%H:%M 2>/dev/null || echo "within the hour")
+            fatal "$1: GitHub's limit of 60 requests an hour from this network is used up. Try again after $at UTC, or sign in with GitHub CLI (gh auth login) and run the same command again"
+            ;;
+    esac
+    fatal "$1 (private repositories require GH_TOKEN; SSH access authenticates Git only)"
+}
+
 resolve_tag_revision() {
     commit_json=$1
     printf '%s' "$commit_json" |
@@ -377,10 +414,13 @@ main() {
     commit_json_path="$work_dir/commit.json"
 
     info "Resolving ${BINARY} ${version} (${target}) from ${REPO}"
-    fetch_json "https://api.github.com/repos/${REPO}/commits/${tag}" > "$commit_json_path" ||
-        fatal "could not resolve release tag from GitHub API (private repositories require GH_TOKEN; SSH access authenticates Git only)"
-    commit_json=$(awk '{ printf "%s", $0 }' "$commit_json_path")
-    tag_revision=$(resolve_tag_revision "$commit_json")
+    tag_revision=$(resolve_tag_with_git "$tag") || tag_revision=
+    if [ -z "$tag_revision" ]; then
+        fetch_json "https://api.github.com/repos/${REPO}/commits/${tag}" > "$commit_json_path" ||
+            explain_api_failure "could not resolve release tag from GitHub API"
+        commit_json=$(awk '{ printf "%s", $0 }' "$commit_json_path")
+        tag_revision=$(resolve_tag_revision "$commit_json")
+    fi
     case "$tag_revision" in
         ????????????????????????????????????????) ;;
         *) fatal "release tag did not resolve to an exact commit" ;;

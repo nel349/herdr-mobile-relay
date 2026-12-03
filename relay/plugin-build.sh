@@ -469,12 +469,29 @@ gh_release_token() {
     gh auth token --hostname github.com 2>/dev/null
 }
 
+# A public repository answers Git over HTTPS without credentials; asking Git first
+# spends nothing of GitHub's API limit (60 requests an hour per address).
 release_api_available_without_token() {
+    if command -v git >/dev/null 2>&1 &&
+       GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false git -c credential.helper= \
+           ls-remote --exit-code "https://github.com/$RELEASE_REPOSITORY.git" HEAD >/dev/null 2>&1; then
+        return 0
+    fi
     command -v curl >/dev/null 2>&1 || return 0
     curl --fail --silent --show-error --location \
         --connect-timeout 5 --max-time 10 \
         -H "Accept: application/vnd.github+json" \
-        "https://api.github.com/repos/$RELEASE_REPOSITORY" >/dev/null 2>&1
+        "https://api.github.com/repos/$RELEASE_REPOSITORY" >/dev/null 2>&1 && return 0
+    # Refused because the hourly limit is used up: not a private repository.
+    github_api_limit_reached && return 0
+    return 1
+}
+
+github_api_limit_reached() {
+    command -v curl >/dev/null 2>&1 || return 1
+    curl --fail --silent --connect-timeout 5 --max-time 10 \
+        -H "Accept: application/vnd.github+json" https://api.github.com/rate_limit 2>/dev/null |
+        tr -d '\n\r\t ' | grep -q '"core":{[^}]*"remaining":0[,}]'
 }
 
 explain_missing_release_auth() {

@@ -34,6 +34,14 @@ test "$checksum_url" = "https://api.github.com/repos/0cv/herdr-mobile-relay/rele
 commit_json='{"sha":"0123456789abcdef0123456789abcdef01234567","commit":{"tree":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}'
 test "$(resolve_tag_revision "$commit_json")" = "0123456789abcdef0123456789abcdef01234567"
 
+# git ls-remote output: an annotated tag's peeled ^{} line names the commit; a
+# lightweight tag has only its own line; another tag never matches.
+annotated='1111111111111111111111111111111111111111	refs/tags/v1.2.3
+2222222222222222222222222222222222222222	refs/tags/v1.2.3^{}'
+test "$(resolve_ls_remote_revision "$annotated" v1.2.3)" = "2222222222222222222222222222222222222222"
+test "$(resolve_ls_remote_revision "3333333333333333333333333333333333333333	refs/tags/v1.2.3" v1.2.3)" = "3333333333333333333333333333333333333333"
+test -z "$(resolve_ls_remote_revision "4444444444444444444444444444444444444444	refs/tags/v1.2.30" v1.2.3)"
+
 sentinel_root="$WORK_DIR/custom-root"
 write_install_sentinel "$sentinel_root"
 canonical_root=$(CDPATH='' cd "$sentinel_root" && pwd -P)
@@ -268,6 +276,63 @@ run_signal_install() {
     fi
     test -z "$(find "$signal_tmp" -mindepth 1 -maxdepth 1 -print -quit)"
 }
+
+# With Git present, the tag resolves through Git and the API is never asked.
+# Without Git, an API refused for its hourly limit is reported as that limit.
+api_bin="$WORK_DIR/api-bin"
+mkdir -p "$api_bin"
+for api_command in awk date dirname find head mktemp rm sed sleep tar tr uname; do
+    ln -s "$(command -v "$api_command")" "$api_bin/$api_command"
+done
+cat > "$api_bin/curl" <<'EOF'
+#!/bin/sh
+output=-
+url=
+expect_output=0
+for arg do
+    if [ "$expect_output" -eq 1 ]; then output=$arg; expect_output=0; continue; fi
+    case "$arg" in
+        --output) expect_output=1 ;;
+        *) url=$arg ;;
+    esac
+done
+printf '%s\n' "$url" >> "$API_URL_LOG"
+case "$url" in
+    *api.github.com/rate_limit) data='{"resources":{"core":{"limit":60,"remaining":0,"reset":1800000000,"used":60}}}' ;;
+    *api.github.com/*) exit 22 ;;
+    *checksums.txt) data=placeholder ;;
+    *tar.gz) data=placeholder ;;
+    *) exit 1 ;;
+esac
+if [ "$output" = "-" ]; then printf '%s' "$data"; else printf '%s\n' "$data" > "$output"; fi
+EOF
+chmod 700 "$api_bin/curl"
+git_bin="$WORK_DIR/git-bin"
+mkdir -p "$git_bin"
+cat > "$git_bin/git" <<'EOF'
+#!/bin/sh
+printf '%s\n' "git $*" >> "$API_URL_LOG"
+printf '1111111111111111111111111111111111111111\trefs/tags/v1.2.3\n2222222222222222222222222222222222222222\trefs/tags/v1.2.3^{}\n'
+EOF
+chmod 700 "$git_bin/git"
+
+run_api_install() {
+    api_root="$WORK_DIR/api-$1"
+    mkdir -p "$api_root/home" "$api_root/tmp"
+    : > "$api_root/urls"
+    PATH="$2" HOME="$api_root/home" TMPDIR="$api_root/tmp" VERSION=1.2.3 API_URL_LOG="$api_root/urls" \
+        /bin/sh "$REPO_DIR/install.sh" > "$api_root/install.log" 2>&1 || true
+}
+
+run_api_install with-git "$git_bin:$api_bin"
+grep -q 'ls-remote https://github.com/0cv/herdr-mobile-relay.git refs/tags/v1.2.3' "$WORK_DIR/api-with-git/urls"
+! grep -q 'api.github.com' "$WORK_DIR/api-with-git/urls"
+grep -q 'checksums.txt must contain one exact entry' "$WORK_DIR/api-with-git/install.log"
+
+run_api_install no-git "$api_bin"
+grep -q 'api.github.com/repos/0cv/herdr-mobile-relay/commits/v1.2.3' "$WORK_DIR/api-no-git/urls"
+grep -q "GitHub's limit of 60 requests an hour from this network is used up. Try again after [0-9][0-9]:[0-9][0-9] UTC, or sign in with GitHub CLI" "$WORK_DIR/api-no-git/install.log"
+! grep -q 'private repositories require' "$WORK_DIR/api-no-git/install.log"
 
 run_signal_install wget commits
 run_signal_install wget archive

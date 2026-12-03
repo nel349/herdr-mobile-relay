@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.4] - 2026-12-03
+
+### Fixed
+
+- Installing or updating no longer spends GitHub's API limit of 60 requests an hour per network: when Git is present, which `herdr plugin install` always has, the release tag is resolved with `git ls-remote` over HTTPS, the same exact-commit check. Without Git the API is still asked, and a refusal for that limit now says so, with the time it resets and that `gh auth login` avoids it, instead of blaming a private repository or SSH keys.
+
 ## [0.25.3] - 2026-12-03
 
 ### Added
