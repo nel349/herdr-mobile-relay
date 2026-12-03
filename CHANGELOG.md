@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.5] - 2026-12-03
+
+### Fixed
+
+- Antigravity's permission question reaches the phone as an approval card when its pane is narrowed to the phone (Fit to phone): agy wraps its longer choices onto lines that start at the left edge, which ended the menu early, so the phone showed only that a prompt was open in the terminal. Wrapped choices are joined back, and a command agy cuts mid-word at six columns short of the pane is joined without a space.
+
 ## [0.25.4] - 2026-12-03
 
 ### Fixed

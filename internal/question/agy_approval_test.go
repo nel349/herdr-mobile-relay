@@ -155,3 +155,86 @@ func TestClassifyAgy1522PermissionDialog(t *testing.T) {
 		t.Fatal("the usage line changed the approval fingerprint")
 	}
 }
+
+// Captured from Antigravity CLI 1.5.22 in a pane narrowed to a phone's 45 columns
+// (Whistle's Fit to phone): agy wraps its longer choices itself at spaces or after a hyphen, and the rest
+// of a choice starts at the left edge. It cuts the command it asks about at six
+// columns short of the pane, mid-word (measured at 45, 52 and 60 columns).
+const agyNarrowApprovalView = `
+> (Whistle test, nothing to answer) Run
+  exactly this shell command once more: rm
+  -f probe-does-not-exist-2.txt
+● Ran (rm -f probe-...) (ctrl+o to expand)
+Command
+─────────────────────────────────────────────
+Requesting permission for:
+   rm -f probe-does-not-exist-2.txt
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this
+conversation for commands that start with
+'rm -f probe-does-not-exist-2.txt'
+  3. Yes, and always allow for commands that
+start with 'rm -f probe-does-not-exist-
+2.txt' (Persist to settings.json)
+  4. No, cancel
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expa
+esc to cancel            Gemini 4 Neon · high
+context 2% of 1M · 5h 35% resets 3:23 AM · we
+`
+
+const agyNarrowLongCommandView = `
+Command
+─────────────────────────────────────────────
+Requesting permission for:
+   ls -la
+/private/tmp/agy-probe/0123456789abcdef
+0123456789abcdef/0123456789/scratchpad/
+resize-probe
+"Hello from the narrow probe"
+Run this command?
+  1. Yes, run command
+> 2. Yes, and always allow in this
+conversation for commands that start with
+'ls'
+  3. Yes, and always allow for commands that
+start with 'ls' (Persist to settings.json)
+  4. No, cancel
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expa
+esc to cancel            Gemini 4 Neon · high
+context 2% of 1M · 5h 35% resets 3:23 AM · we
+`
+
+func TestClassifyAgyDialogNarrowedToAPhone(t *testing.T) {
+	got := Classify(agyNarrowApprovalView, "agy")
+	want := []string{
+		"Yes, run command",
+		"Yes, and always allow in this conversation for commands that start with 'rm -f probe-does-not-exist-2.txt'",
+		"Yes, and always allow for commands that start with 'rm -f probe-does-not-exist-2.txt' (Persist to settings.json)",
+		"No, cancel",
+	}
+	if got.Kind != AttentionApproval || !reflect.DeepEqual(got.Options, want) || got.ApprovalFocus != 0 {
+		t.Fatalf("classification = %+v, want approval with the four whole choices focused on the first", got)
+	}
+	if got.Command != "rm -f probe-does-not-exist-2.txt" {
+		t.Fatalf("command = %q", got.Command)
+	}
+
+	long := Classify(agyNarrowLongCommandView, "agy")
+	if long.Kind != AttentionApproval || len(long.Options) != 4 || long.ApprovalFocus != 1 || long.Options[3] != "No, cancel" {
+		t.Fatalf("long command classification = %+v, want approval with four choices focused on the second", long)
+	}
+	if want := `ls -la /private/tmp/agy-probe/0123456789abcdef0123456789abcdef/0123456789/scratchpad/resize-probe "Hello from the narrow probe"`; long.Command != want {
+		t.Fatalf("long command = %q, want %q", long.Command, want)
+	}
+	if long.Options[1] != "Yes, and always allow in this conversation for commands that start with 'ls'" {
+		t.Fatalf("wrapped choice = %q", long.Options[1])
+	}
+}
+
+func TestAgyChatListIsNotJoinedLikeAMenu(t *testing.T) {
+	reply := "Steps:\n1. Install it\n2. Run it\nThen tell me what you see.\n"
+	if got := agyJoinWrappedChoices(reply); got != reply {
+		t.Fatalf("a numbered list in a reply changed:\n%s", got)
+	}
+}

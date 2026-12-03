@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type AttentionKind string
@@ -134,6 +135,7 @@ func ClassifyWith(text, agent string, record Record) Classification {
 		// Normalize only after removing it, before any dialog parser runs.
 		text = ansiPattern.ReplaceAllString(text, "")
 		text = agyMenuFocusPattern.ReplaceAllString(text, "${1}❯ ${2}")
+		text = agyJoinWrappedChoices(text)
 	}
 	structuredControls := Supports(agent)
 	inputReady := normalInputPrompt(text, agent)
@@ -1027,15 +1029,69 @@ func agyRequestedCommand(lines []string) string {
 	if start < 0 {
 		return ""
 	}
-	parts := make([]string, 0)
+	// agy cuts the command six columns short of the pane, mid-word; its rule above
+	// the dialog spans the pane. A line cut at exactly that width continues on the
+	// next without a space; any shorter line was broken at a space.
+	cut := 0
+	for index := start - 2; index >= 0; index-- {
+		if rule := strings.TrimSpace(lines[index]); rule != "" && strings.Trim(rule, "─") == "" {
+			cut = utf8.RuneCountInString(rule) - agyCommandMargin
+			break
+		}
+	}
+	var command strings.Builder
+	previous := ""
 	for _, line := range lines[start:] {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasSuffix(trimmed, "?") || menuPattern.MatchString(line) {
 			break
 		}
-		parts = append(parts, trimmed)
+		if command.Len() > 0 && !(cut > 0 && utf8.RuneCountInString(previous) == cut) {
+			command.WriteByte(' ')
+		}
+		command.WriteString(trimmed)
+		previous = line
 	}
-	return strings.Join(parts, " ")
+	return command.String()
+}
+
+// agyCommandMargin is how many columns short of the pane agy cuts the command it
+// asks about (measured on 1.5.22 at 45, 52 and 60 columns).
+const agyCommandMargin = 6
+
+// agyJoinWrappedChoices puts back together the choices agy wraps in a narrow pane
+// (a phone's width): agy breaks a long choice at a space or after a hyphen and
+// starts the rest at the left edge, where a menu parser would see the menu end.
+func agyJoinWrappedChoices(text string) string {
+	lines := strings.Split(text, "\n")
+	joined := make([]string, 0, len(lines))
+	// Only a dialog's menu: its first choice comes right under its question.
+	inMenu := false
+	asked := false
+	for _, line := range lines {
+		bare := strings.TrimRight(line, " \r")
+		switch {
+		case menuPattern.MatchString(bare):
+			if match := menuPattern.FindStringSubmatch(bare); match[2] == "1" {
+				inMenu = asked
+			}
+		case inMenu && bare != "" && !strings.HasPrefix(bare, " ") &&
+			!approvalContinuation(bare) && !agyStatusLinePattern.MatchString(bare):
+			previous := strings.TrimRight(joined[len(joined)-1], " \r")
+			if !strings.HasSuffix(previous, "-") {
+				previous += " "
+			}
+			joined[len(joined)-1] = previous + bare
+			continue
+		default:
+			inMenu = false
+		}
+		joined = append(joined, line)
+		if bare != "" {
+			asked = strings.HasSuffix(strings.TrimSpace(bare), "?")
+		}
+	}
+	return strings.Join(joined, "\n")
 }
 
 func isAgyAgent(agent string) bool {
