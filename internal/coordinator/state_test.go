@@ -98,6 +98,47 @@ func TestOnlyInitialSnapshotUsesZeroUpdatedAt(t *testing.T) {
 	}
 }
 
+// A relay that starts again knows nothing of what came before it: every session tied at 0 and
+// the phone's Recent list fell into pane order, a session used two hours ago under ones untouched
+// for days (2 Dec 2026). When the session's record says when it last changed, that time is used.
+func TestUnknownUpdatedAtTakesTheRecordTime(t *testing.T) {
+	s := testState()
+	s.CommitInventory([]*AgentState{
+		{PaneID: "p1", Status: "done", RecordChangedAt: 1_700_000_000_000},
+		{PaneID: "p2", Status: "done"},
+	}, s.RevisionCounter())
+	first, _ := s.Agent("p1")
+	if first.UpdatedAt != 1_700_000_000_000 {
+		t.Fatalf("initial updated_at = %d, want the record's time", first.UpdatedAt)
+	}
+	unknown, _ := s.Agent("p2")
+	if unknown.UpdatedAt != 0 {
+		t.Fatalf("updated_at without a record = %d, want 0", unknown.UpdatedAt)
+	}
+	// Found a moment later, unchanged otherwise: the record's time fills the unknown.
+	s.CommitInventory([]*AgentState{
+		{PaneID: "p1", Status: "done", RecordChangedAt: 1_700_000_000_000},
+		{PaneID: "p2", Status: "done", RecordChangedAt: 1_600_000_000_000},
+	}, s.RevisionCounter())
+	later, _ := s.Agent("p2")
+	if later.UpdatedAt != 1_600_000_000_000 {
+		t.Fatalf("updated_at once the record is found = %d, want the record's time", later.UpdatedAt)
+	}
+	// A time the relay saw itself is never replaced by the record's.
+	s.CommitInventory([]*AgentState{
+		{PaneID: "p1", Status: "working", RecordChangedAt: 1_700_000_000_000},
+		{PaneID: "p2", Status: "done", RecordChangedAt: 1_600_000_000_000},
+	}, s.RevisionCounter())
+	s.CommitInventory([]*AgentState{
+		{PaneID: "p1", Status: "working", RecordChangedAt: 1_500_000_000_000},
+		{PaneID: "p2", Status: "done", RecordChangedAt: 1_600_000_000_000},
+	}, s.RevisionCounter())
+	seen, _ := s.Agent("p1")
+	if seen.UpdatedAt <= 1_700_000_000_000 {
+		t.Fatalf("updated_at after a change seen live = %d, want the time it was seen", seen.UpdatedAt)
+	}
+}
+
 func TestActivitySequenceAdvancesUpdatedAt(t *testing.T) {
 	s := testState()
 	s.CommitInventory([]*AgentState{{

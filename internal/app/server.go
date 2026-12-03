@@ -618,6 +618,33 @@ func (s *Server) pushTargetCurrent(target protocol.TargetRef) bool {
 		agent.Generation == target.Generation
 }
 
+// noteRecordTimes gives each session whose last change the relay does not know
+// the time its own record last changed. A relay that has just started knows
+// none, and the phone's Recent list then fell into pane order: a session used
+// two hours earlier sat under ones untouched for days (2 Dec 2026). Only a
+// record kept one file per session counts; one shared by every session, as a
+// database is, would give them all the same time.
+func (s *Server) noteRecordTimes(agents []*coordinator.AgentState) {
+	if s.conversationM == nil {
+		return
+	}
+	for _, a := range agents {
+		if a.Agent == "" || strings.TrimSpace(a.SessionID) == "" {
+			continue
+		}
+		if known, ok := s.state.Agent(a.PaneID); ok && known.UpdatedAt != 0 {
+			continue
+		}
+		location := s.conversationM.LocateWithProject(a.Agent, projectContextForAgent(a), a.SessionID)
+		if !strings.HasSuffix(location.Path, ".jsonl") {
+			continue
+		}
+		if info, err := os.Stat(location.Path); err == nil {
+			a.RecordChangedAt = info.ModTime().UnixMilli()
+		}
+	}
+}
+
 func projectContextForAgent(agent *coordinator.AgentState) conversation.ProjectContext {
 	if agent == nil {
 		return conversation.ProjectContext{}
@@ -1420,6 +1447,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 	s.poller.SetEnrich(func(ctx context.Context, agents []*coordinator.AgentState) {
+		s.noteRecordTimes(agents)
 		s.enrichPiSessions(ctx, agents)
 		s.enrichRegistrySessions(ctx, agents)
 		s.enrichKimiSessions(ctx, agents)

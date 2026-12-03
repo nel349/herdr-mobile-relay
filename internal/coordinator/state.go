@@ -16,27 +16,31 @@ import (
 )
 
 type AgentState struct {
-	PaneID                       string                 `json:"pane_id"`
-	RawPaneID                    string                 `json:"raw_pane_id"`
-	TerminalID                   string                 `json:"terminal_id"`
-	ServerSessionID              string                 `json:"server_session_id,omitempty"`
-	Generation                   int64                  `json:"generation"`
-	AgentSessionID               string                 `json:"agent_session_id,omitempty"`
-	TabID                        string                 `json:"tab_id"`
-	TabLabel                     string                 `json:"tab_label"`
-	TabNumber                    int                    `json:"tab_number"`
-	TabOrder                     int                    `json:"tab_order,omitempty"`
-	WorkspaceID                  string                 `json:"workspace_id"`
-	Agent                        string                 `json:"agent"`
-	Name                         string                 `json:"name"`
-	Status                       string                 `json:"status"`
-	Focused                      bool                   `json:"_focused"`
-	Cwd                          string                 `json:"cwd"`
-	Project                      string                 `json:"project"`
-	Host                         string                 `json:"host"`
-	Session                      string                 `json:"session"`
-	SessionName                  string                 `json:"session_name"`
-	UpdatedAt                    int64                  `json:"updated_at"`
+	PaneID          string `json:"pane_id"`
+	RawPaneID       string `json:"raw_pane_id"`
+	TerminalID      string `json:"terminal_id"`
+	ServerSessionID string `json:"server_session_id,omitempty"`
+	Generation      int64  `json:"generation"`
+	AgentSessionID  string `json:"agent_session_id,omitempty"`
+	TabID           string `json:"tab_id"`
+	TabLabel        string `json:"tab_label"`
+	TabNumber       int    `json:"tab_number"`
+	TabOrder        int    `json:"tab_order,omitempty"`
+	WorkspaceID     string `json:"workspace_id"`
+	Agent           string `json:"agent"`
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	Focused         bool   `json:"_focused"`
+	Cwd             string `json:"cwd"`
+	Project         string `json:"project"`
+	Host            string `json:"host"`
+	Session         string `json:"session"`
+	SessionName     string `json:"session_name"`
+	UpdatedAt       int64  `json:"updated_at"`
+	// RecordChangedAt is when the session's own record last changed, in epoch
+	// milliseconds, found by the server when the relay does not know the time
+	// itself. It stands in for an unknown UpdatedAt and is never sent.
+	RecordChangedAt              int64                  `json:"-"`
 	LastActiveAt                 int64                  `json:"last_active_at,omitempty"`
 	LastSeenAt                   int64                  `json:"last_seen_at,omitempty"`
 	ActivitySeq                  int64                  `json:"activity_seq,omitempty"`
@@ -605,7 +609,8 @@ func (s *State) commitInventoryLocked(agents []*AgentState, baseRev int64) {
 			switch {
 			case pendingTimestamp:
 			case initialSnapshot:
-				cp.UpdatedAt = 0
+				// Unknown to a relay that has just started, unless the record says.
+				cp.UpdatedAt = incoming.RecordChangedAt
 			default:
 				cp.UpdatedAt = time.Now().UnixMilli()
 			}
@@ -613,6 +618,9 @@ func (s *State) commitInventoryLocked(agents []*AgentState, baseRev int64) {
 			existing.ActivitySeq == cp.ActivitySeq &&
 			existing.PaneRevision == cp.PaneRevision && existing.ScrollMaxOffset == cp.ScrollMaxOffset && existing.ForegroundCwd == cp.ForegroundCwd {
 			cp.UpdatedAt = existing.UpdatedAt
+			if cp.UpdatedAt == 0 {
+				cp.UpdatedAt = incoming.RecordChangedAt
+			}
 		} else {
 			cp.UpdatedAt = time.Now().UnixMilli()
 		}
