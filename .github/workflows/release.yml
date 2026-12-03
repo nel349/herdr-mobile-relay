@@ -119,10 +119,6 @@ jobs:
             "${target%_*}/${target#*_}"
 
   mobile:
-    # Device qualification runs on upstream's own xcode-27 runner, which a fork does not
-    # have; there it would wait forever. Forks publish after the checks, the build and the
-    # native smoke on every target.
-    if: github.repository == '0cv/herdr-mobile-relay'
     needs: build
     uses: ./.github/workflows/mobile-ci.yml
     with:
@@ -136,17 +132,12 @@ jobs:
 
   publish:
     needs: [verify, build, native-smoke, mobile]
-    if: >-
-      !cancelled() && needs.verify.result == 'success' && needs.build.result == 'success' &&
-      needs.native-smoke.result == 'success' &&
-      (needs.mobile.result == 'success' || (needs.mobile.result == 'skipped' && github.repository != '0cv/herdr-mobile-relay'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     steps:
       - name: Require this release's strict mobile qualification
-        if: github.repository == '0cv/herdr-mobile-relay'
         env:
           QUALIFICATION_STATUS: ${{ needs.mobile.outputs.qualification_status }}
         run: |

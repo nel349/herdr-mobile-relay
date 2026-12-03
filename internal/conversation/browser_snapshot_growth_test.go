@@ -395,9 +395,10 @@ func TestNewerSnapshotRetiresTheOneItReplaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Room for the newest snapshot and the copy an extension makes of it, and
-	// not a third: without retirement the third reopen is refused.
-	browser.options.AggregateQuota = info.Size()*2 + info.Size()/2
+	// Room for a held snapshot and a newer, larger one beside it. A snapshot's
+	// size follows the platform's SQLite page size: on Linux the first is 64 KiB
+	// and the next 128 KiB, on macOS 256 KiB throughout.
+	browser.options.AggregateQuota = info.Size()*3 + info.Size()/2
 	staleCursor := first.NextCursor
 	if staleCursor == "" {
 		t.Fatal("the first older page has no cursor to keep")

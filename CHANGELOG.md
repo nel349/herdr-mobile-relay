@@ -23,7 +23,6 @@ The first release of the Whistle fork (nel349/herdr-mobile-relay), built on 0.25
 
 - A long conversation's older pages load in seconds instead of half a minute.
 - After a restart, a session's last change is the time its record last changed, so recent sessions stay at the top.
-- Mobile device qualification runs only in upstream's repository, whose `xcode-27` runner a fork does not have.
 
 ### Fixed
 

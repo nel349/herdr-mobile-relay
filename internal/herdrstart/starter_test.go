@@ -38,6 +38,10 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	// systemd sets INVOCATION_ID for every process it runs, a CI runner's included; these tests
+	// start Herdr as a relay outside a service would. TestASystemdServiceDoesNotStartHerdr covers
+	// the service.
+	_ = os.Unsetenv("INVOCATION_ID")
 	if args := os.Args[1:]; len(args) > 0 && args[len(args)-1] == "server" {
 		os.Exit(runServer(args))
 	}
