@@ -165,6 +165,9 @@ func ClassifyWith(text, agent string, record Record) Classification {
 					command = claudeDialogCommand(dialog)
 				}
 			}
+			if command == "" && isAgyAgent(agent) {
+				command = agyRequestedCommand(cleanLines(text))
+			}
 			if command == "" {
 				command = approvalCommand(summaryLines)
 			}
@@ -1010,14 +1013,40 @@ func kimiInputFramePrompt(lines []string, agent string) bool {
 // marks focus with a plain ">" where every other agent uses "❯" or "›".
 var agyMenuFocusPattern = regexp.MustCompile(`(?m)^(\s*)> (\d+\.\s)`)
 
+// agyRequestedCommand is what Antigravity names under "Requesting permission
+// for:", up to the question: the command itself. Without it the command was
+// taken from the last line above the menu's end that looked like one, which on
+// 1.5.22 is the key-hint row, and on older screens the user's own message.
+func agyRequestedCommand(lines []string) string {
+	start := -1
+	for index, line := range lines {
+		if strings.EqualFold(strings.TrimSpace(line), "requesting permission for:") {
+			start = index + 1
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	parts := make([]string, 0)
+	for _, line := range lines[start:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasSuffix(trimmed, "?") || menuPattern.MatchString(line) {
+			break
+		}
+		parts = append(parts, trimmed)
+	}
+	return strings.Join(parts, " ")
+}
+
 func isAgyAgent(agent string) bool {
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	return agent == "agy" || strings.Contains(agent, "antigravity")
 }
 
-// agyStatusLinePattern matches the "Context [...]" usage bar Antigravity keeps
-// under its dialogs; it is chrome, not output newer than the menu.
-var agyStatusLinePattern = regexp.MustCompile(`^\s*Context \[`)
+// agyStatusLinePattern matches the usage line Antigravity keeps under its
+// dialogs; it is chrome, not output newer than the menu. Up to 1.4.7 it is a bar,
+// "Context [░░░] 11.1k/1M (1%)"; 1.5.22 writes "context 45% of 1M · 5h 64% resets …".
+var agyStatusLinePattern = regexp.MustCompile(`^\s*(?:Context \[|context \d+% of \S+ ·)`)
 
 // Claude Code asks whether to trust a folder the first time it runs there, before anything
 // else: "Is this a project you created or one you trust?", with "No, exit" and "Yes, I trust

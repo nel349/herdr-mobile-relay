@@ -43,7 +43,7 @@ func TestClassifyAgyPermissionDialog(t *testing.T) {
 		if got.Kind != AttentionApproval || !reflect.DeepEqual(got.Options, agyApprovalOptions) || got.ApprovalFocus != 0 {
 			t.Fatalf("%s classification = %+v, want approval with four options focused on the first", agent, got)
 		}
-		if !strings.Contains(got.Command, "touch /tmp/agy-test/approval-probe.txt") {
+		if got.Command != "touch /tmp/agy-test/approval-probe.txt" {
 			t.Fatalf("%s command = %q", agent, got.Command)
 		}
 	}
@@ -117,5 +117,41 @@ func TestApprovalFingerprintBindsAgyDialogContent(t *testing.T) {
 				t.Fatal("meaningful dialog change retained the approval fingerprint")
 			}
 		})
+	}
+}
+
+// Captured from Antigravity CLI 1.5.22 on 2 Dec 2026: the key-hint row gained "ctrl+r Review",
+// the footer carries the mode and model, and a usage line in a new shape sits under it.
+const agyApprovalView1522 = `
+● Ran (~/.claude/skills/adhoc-ios-build/publish.sh /Users/norman/Development/whistle/App Whistle "Antigravity dialect") (ctrl+o to expand)
+Command
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Reason: The script overwrites pre-existing, untracked build artifacts in ~/adhoc-builds/whistle/ outside the workspace.
+Requesting permission for:
+   ~/.claude/skills/adhoc-ios-build/publish.sh /Users/norman/Development/whistle/App Whistle "Antigravity dialect"
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with '~/.claude/skills/adhoc-ios-build/publish.sh'
+  3. Yes, and always allow for commands that start with '~/.claude/skills/adhoc-ios-build/publish.sh' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command · ctrl+r Review
+esc to cancel                                                                                                     auto · Gemini 4 Neon · high
+context 45% of 1M · 5h 64% resets 5:23 PM · week 16% resets Wed 12:23 PM
+`
+
+func TestClassifyAgy1522PermissionDialog(t *testing.T) {
+	got := Classify(agyApprovalView1522, "agy")
+	if got.Kind != AttentionApproval || len(got.Options) != 4 || got.Options[0] != "Yes, run command" || got.ApprovalFocus != 0 {
+		t.Fatalf("classification = %+v, want approval with four options focused on the first", got)
+	}
+	if want := `~/.claude/skills/adhoc-ios-build/publish.sh /Users/norman/Development/whistle/App Whistle "Antigravity dialect"`; got.Command != want {
+		t.Fatalf("command = %q, want %q", got.Command, want)
+	}
+	// The usage line counts down as the session waits; that must not make it another dialog.
+	later := strings.Replace(agyApprovalView1522, "5h 64% resets 5:23 PM", "5h 65% resets 5:23 PM", 1)
+	if ApprovalFingerprint(Classify(later, "agy")) != ApprovalFingerprint(got) {
+		t.Fatal("the usage line changed the approval fingerprint")
 	}
 }
