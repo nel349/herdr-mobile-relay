@@ -16,6 +16,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
 	"github.com/0cv/herdr-mobile-relay/internal/hermesprofiles"
 	"github.com/0cv/herdr-mobile-relay/internal/profiles"
+	"github.com/0cv/herdr-mobile-relay/internal/question"
 )
 
 const (
@@ -307,10 +308,26 @@ func (l *Lifecycle) startKindAgent(ctx context.Context, kind, name, paneID strin
 	if wait == nil {
 		wait = waitForAgentRetry
 	}
-	return retryAgentStart(ctx, func() error {
+	err := retryAgentStart(ctx, func() error {
 		_, err := l.herdr.StartAgent(ctx, name, kind, paneID, remainingTimeoutMS(ctx), agentArgs...)
 		return err
 	}, wait)
+	// Herdr waits for the agent to be ready, and calls one stopped on its folder-trust question
+	// "blocked during startup". It did start: it waits for the person to trust the folder, which
+	// the phone asks as a card, and its first message is kept until then.
+	var cliErr *herdr.CLIError
+	if err != nil && errors.As(err, &cliErr) && cliErr != nil && cliErr.Code == "agent_not_ready" && l.trustQuestionShown(paneID, kind) {
+		return nil
+	}
+	return err
+}
+
+// trustQuestionShown reads a pane once and answers whether its agent asks to trust the folder.
+func (l *Lifecycle) trustQuestionShown(paneID, agent string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	read, err := l.herdr.ReadPane(ctx, paneID, 80, "ansi")
+	return err == nil && question.TrustQuestionOpen(string(read.Content), agent)
 }
 
 // launchArgs is the agent-side argv for an agent started from the phone, the

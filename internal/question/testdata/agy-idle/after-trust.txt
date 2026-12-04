@@ -1,0 +1,18 @@
+~/Development/whistle-test-first-msg
+❯ agy --add-dir /home/person/.agent-mail
+
+▄▀▀▄        Antigravity CLI 1.5.24
+▀▀▀▀▀▀       person@example.com (Google AI Ultra)
+▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+▄▀▀    ▀▀▄     ~/Development/whistle-test-first-msg
+▄▀▀      ▀▀▄
+
+
+┃ Auto is now the default agent mode
+┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+┃ esc to dismiss
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                                                                                         auto · Gemini 4 Neon · high
+context 0% of 1M · 5h 2% resets 7:12 PM · week 1% resets Fri 2:12 PM

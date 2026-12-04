@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
+	"github.com/0cv/herdr-mobile-relay/internal/profiles"
 )
 
 // A new session's pane: its agent's trust question until the folder is trusted, then its prompt.
@@ -139,5 +140,48 @@ func TestKeptFirstMessageExpires(t *testing.T) {
 	kept.keep("p1", "r1", "hello", now)
 	if got, ok := kept.take("p1", now.Add(time.Minute)); !ok || got.text != "hello" {
 		t.Fatalf("take = %+v, %v", got, ok)
+	}
+}
+
+// Herdr's older start path waits for the agent and answers "agent_not_ready" when it stops on a
+// question during startup.
+type notReadyBackend struct {
+	recordingBackend
+	screen []byte
+}
+
+func (b *notReadyBackend) ReadPaneVisible(context.Context, string, int, string) (herdr.PaneRead, error) {
+	return herdr.PaneRead{Content: []byte("person@laptop project % ")}, nil
+}
+
+func (b *notReadyBackend) ReadPane(context.Context, string, int, string) (herdr.PaneRead, error) {
+	return herdr.PaneRead{Content: b.screen}, nil
+}
+
+func (b *notReadyBackend) StartAgent(context.Context, string, string, string, int, ...string) (string, error) {
+	return "", &herdr.CLIError{Code: "agent_not_ready", Message: "agent is blocked during startup and is not ready for prompts"}
+}
+
+// Stopped on the trust question, the agent did start: it waits for the folder to be trusted.
+// Stopped on anything else, the start is still reported as not ready.
+func TestStartStoppedOnTheTrustQuestionIsStarted(t *testing.T) {
+	trust, err := os.ReadFile("../question/testdata/agy-trust/trust.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		screen  []byte
+		started bool
+	}{
+		{"trust question", trust, true},
+		{"another question", []byte("Something else went wrong\n> 1. Retry\n  2. Quit\n"), false},
+	} {
+		backend := &notReadyBackend{screen: c.screen}
+		lifecycle := &Lifecycle{herdr: backend, waitForRetry: func(context.Context, time.Duration) bool { return false }}
+		err := lifecycle.startInTarget(context.Background(), profiles.Profile{ID: "antigravity-cli", Kind: "agy"}, StartRequest{Name: "probe"}, "w1:p1")
+		if (err == nil) != c.started {
+			t.Fatalf("%s: startInTarget error = %v, want started %v", c.name, err, c.started)
+		}
 	}
 }

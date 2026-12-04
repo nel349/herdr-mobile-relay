@@ -150,3 +150,38 @@ func TestUnreadQuestionCarriesTheEndOfTheScreen(t *testing.T) {
 		t.Fatalf("tail keeps %d characters, want the whole last lines within 1500", len(tail))
 	}
 }
+
+// agy idle at its prompt, just after the folder was trusted (agy 1.5.24, recorded by the relay
+// itself as a question it could not read): it is waiting for a message, not asking anything.
+func TestAgyIdlePromptIsNotAQuestion(t *testing.T) {
+	data, err := os.ReadFile("testdata/agy-idle/after-trust.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle := string(data)
+	for _, agent := range []string{"agy", "antigravity-cli"} {
+		if got := Classify(idle, agent); got.Kind != AttentionChat {
+			t.Fatalf("%s: kind = %q, want chat (idle at its prompt)", agent, got.Kind)
+		}
+	}
+	// Text typed but not sent is still the prompt.
+	typed := strings.Replace(idle, "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "> fix the tests", 1)
+	if typed == idle {
+		t.Fatal("the fixture's prompt line was not found")
+	}
+	if got := Classify(typed, "agy"); got.Kind != AttentionChat {
+		t.Fatalf("typed: kind = %q, want chat", got.Kind)
+	}
+	// agy's own questions keep their cards: the trust question is drawn in place of the frame.
+	if got := Classify(agyTrustScreen(t), "agy"); got.Kind != AttentionApproval {
+		t.Fatalf("trust question: kind = %q", got.Kind)
+	}
+	// Another agent's screen is not read as agy's prompt.
+	if agyInputFramePrompt(cleanLines(idle), "codex") {
+		t.Fatal("read as agy's prompt for codex")
+	}
+	// Anything else under the frame means it is not the idle prompt.
+	if agyInputFramePrompt(append(cleanLines(idle), "Run this command?"), "agy") {
+		t.Fatal("a line under the frame was ignored")
+	}
+}

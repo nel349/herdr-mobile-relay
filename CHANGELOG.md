@@ -5,6 +5,13 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.3] - 2026-12-04
+
+### Fixed
+
+- Antigravity CLI idle at its prompt is read as waiting for a message, not as a question the relay cannot read: agy 1.5.24 frames its input line between two rules, with a placeholder such as "Auto mode: …", and "? for shortcuts" below. The phone no longer says agy asked something it cannot show while agy is simply ready.
+- A session started with a first message through Herdr's older start path now keeps that message when its agent stops on the folder-trust question: Herdr reports such an agent as "not ready", which counted as a failed start and dropped the message. Stopped on the trust question, the start counts as done, and the message waits for the folder to be trusted from the phone.
+
 ## [0.25.8-rc.2] - 2026-12-04
 
 ### Fixed

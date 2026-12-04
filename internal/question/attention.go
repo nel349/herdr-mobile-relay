@@ -935,6 +935,7 @@ func normalInputPrompt(text, agent string) bool {
 	lines := cleanLines(text)
 	if ompInputFramePrompt(lines, normalized) ||
 		piInputFramePrompt(lines, normalized) ||
+		agyInputFramePrompt(lines, normalized) ||
 		openCodeInputPrompt(lines, normalized) ||
 		kimiInputFramePrompt(lines, normalized) {
 		return true
@@ -967,6 +968,43 @@ func ompInputFramePrompt(lines []string, agent string) bool {
 	}
 	return ruleFramedStatusPrompt(lines)
 }
+
+// agyInputFramePrompt detects Antigravity CLI's idle composer, as 1.5.24 draws it: an input line
+// starting with ">" (empty, a placeholder such as "Auto mode: …", or text not sent yet) between
+// two full-width rules, and under them only agy's "? for shortcuts" line, its mode line and its
+// usage line. A dialog drawn over it ends the frame, so a question is never read as idle.
+func agyInputFramePrompt(lines []string, agent string) bool {
+	if !isAgyAgent(agent) {
+		return false
+	}
+	last := len(lines) - 1
+	for last >= 0 && lines[last] == "" {
+		last--
+	}
+	index := last
+	for index >= 0 && (lines[index] == "" || agyStatusLinePattern.MatchString(lines[index]) ||
+		agyModeLinePattern.MatchString(lines[index]) || agyShortcutsLinePattern.MatchString(lines[index])) {
+		index--
+	}
+	if index == last || index < 2 || !terminalRulePattern.MatchString(lines[index]) {
+		return false
+	}
+	index--
+	for index >= 0 && lines[index] == "" {
+		index--
+	}
+	if index < 1 || !agyInputLinePattern.MatchString(lines[index]) {
+		return false
+	}
+	index--
+	return index >= 0 && terminalRulePattern.MatchString(lines[index])
+}
+
+var (
+	// "? for shortcuts", with agy's mode and model often on the same line to its right.
+	agyShortcutsLinePattern = regexp.MustCompile(`^\? for shortcuts\b`)
+	agyInputLinePattern     = regexp.MustCompile(`^>(?:\s|$)`)
+)
 
 func piInputFramePrompt(lines []string, agent string) bool {
 	agent = strings.ToLower(strings.TrimSpace(agent))
