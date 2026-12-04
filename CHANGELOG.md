@@ -5,6 +5,13 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.7] - 2026-12-04
+
+### Fixed
+
+- An Antigravity CLI session started from the phone now really starts with the agent-mail folder in its workspace. 0.25.6 added it only on the older start path; with a current Herdr the phone's start goes through Herdr's one-step launch, which started a bare `agy`. Both paths now pass the same arguments, and agy's profile is recognised by either name it carries (`agy`, or `antigravity-cli` when found through Herdr's integration).
+- Antigravity's question "Do you trust the contents of this project?", asked the first time agy opens a folder, reaches the phone as an approval card naming the folder, like Claude Code's, instead of waiting in a terminal the person is not looking at.
+
 ## [0.25.6] - 2026-12-04
 
 ### Fixed

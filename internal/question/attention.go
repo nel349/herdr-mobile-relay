@@ -157,8 +157,8 @@ func ClassifyWith(text, agent string, record Record) Classification {
 		}
 		if options, focus, command := liveApprovalDetails(text, agent); len(options) > 0 {
 			summaryLines := approvalSummaryLines(text, agent)
-			if asked := claudeTrustAsks(cleanLines(text)); asked != nil && strings.Contains(strings.ToLower(agent), "claude") {
-				// Claude's own words for the trust question, not the screen around it: the
+			if asked := claudeTrustAsks(cleanLines(text)); asked != nil && (strings.Contains(strings.ToLower(agent), "claude") || isAgyAgent(agent)) {
+				// The agent's own words for the trust question, not the screen around it: the
 				// same wherever the pointer is.
 				summaryLines = asked
 			}
@@ -438,7 +438,7 @@ func liveApprovalDetails(text, agent string) ([]string, int, string) {
 		options, focus := ompPlanApprovalDetails(lines)
 		return options, focus, ""
 	}
-	if strings.Contains(normalized, "claude") {
+	if strings.Contains(normalized, "claude") || isAgyAgent(normalized) {
 		if options, focus, command := claudeTrustDetails(lines); len(options) > 0 {
 			return options, focus, command
 		}
@@ -516,6 +516,12 @@ func approvalDialogSource(text, agent string) string {
 			}
 		}
 		return ""
+	}
+	if isAgyAgent(normalized) {
+		// agy's trust question, like Claude's below: its folder and its choices.
+		if options, _, command := claudeTrustDetails(cleanLines(text)); len(options) > 0 {
+			return command + "\n" + strings.Join(options, "\n")
+		}
 	}
 	if strings.Contains(normalized, "claude") {
 		// The trust question is the same question wherever the pointer is: its folder and its
@@ -1109,10 +1115,17 @@ var agyStatusLinePattern = regexp.MustCompile(`^\s*(?:Context \[|context \d+% of
 // this folder", unnumbered and the refusal first. A session started from a phone stops there,
 // so it is offered as an approval, answered like any other by moving the pointer. Only when it
 // is the last thing on screen: a copy above newer output is history, not a question.
+//
+// Antigravity CLI asks the same in a new folder: "Do you trust the contents of this project?",
+// with "Yes, I trust this folder" first and "No, exit", its pointer a ">", its footer
+// "↑/↓ Navigate · enter Confirm", and under that only its own mode and usage lines.
 var (
 	claudeTrustQuestion = regexp.MustCompile(`(?i)\b(?:one you trust|trust the files in this folder|do you trust)\b`)
-	claudeTrustRow      = regexp.MustCompile(`^(❯\s*)?(?:\d+\.\s+)?((?:Yes|No)\b.*)$`)
-	claudeTrustFooter   = regexp.MustCompile(`(?i)enter to confirm|esc to (?:cancel|exit)`)
+	claudeTrustRow      = regexp.MustCompile(`^((?:❯|>)\s*)?(?:\d+\.\s+)?((?:Yes|No)\b.*)$`)
+	claudeTrustFooter   = regexp.MustCompile(`(?i)enter to confirm|esc to (?:cancel|exit)|navigate · enter confirm`)
+	agyTrustFooter      = regexp.MustCompile(`(?i)navigate · enter confirm$`)
+	// agy's mode line under its dialogs: mode, model and effort, as "auto · Gemini 4 Neon · high".
+	agyModeLinePattern = regexp.MustCompile(`^\S+ · [^·]+ · \S+$`)
 )
 
 func claudeTrustDetails(lines []string) ([]string, int, string) {
@@ -1150,9 +1163,17 @@ func claudeTrustDetails(lines []string) ([]string, int, string) {
 	if len(options) < 2 || !trusts || !exits {
 		return nil, 0, ""
 	}
-	// Nothing after the choices but the dialog's own footer.
+	// Nothing after the choices but the dialog's own footer, and below agy's footer only agy's
+	// own mode and usage lines.
+	agyFooter := false
 	for _, line := range lines[last+1:] {
-		if line != "" && !claudeTrustFooter.MatchString(line) {
+		switch {
+		case line == "":
+		case agyTrustFooter.MatchString(line):
+			agyFooter = true
+		case claudeTrustFooter.MatchString(line):
+		case agyFooter && (agyStatusLinePattern.MatchString(line) || agyModeLinePattern.MatchString(line)):
+		default:
 			return nil, 0, ""
 		}
 	}

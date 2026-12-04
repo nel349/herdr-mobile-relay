@@ -23,6 +23,9 @@ func TestKindAgentArgsAddsTheMailFolderForAgyOnly(t *testing.T) {
 	}{
 		{name: "agy with mail", kind: "agy", mail: "/home/person/.agent-mail", want: []string{"--add-dir", "/home/person/.agent-mail"}},
 		{name: "agy without mail", kind: "agy"},
+		// The profile the phone starts agy with, found through Herdr's integration.
+		{name: "antigravity-cli with mail", kind: "antigravity-cli", mail: "/home/person/.agent-mail", want: []string{"--add-dir", "/home/person/.agent-mail"}},
+		{name: "antigravity-cli without mail", kind: "antigravity-cli"},
 		{name: "claude with mail", kind: "claude", mail: "/home/person/.agent-mail"},
 		{name: "codex with mail", kind: "codex", mail: "/home/person/.agent-mail"},
 		{name: "hermes keeps its profile", kind: "hermes", hermes: "apollo", mail: "/home/person/.agent-mail", want: []string{"-p", "apollo"}},
@@ -98,11 +101,15 @@ func TestStartingAgyPassesTheMailFolderToHerdr(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	backend := &argsBackend{}
 	lifecycle := &Lifecycle{herdr: backend, waitForRetry: func(context.Context, time.Duration) bool { return false }}
-	err := lifecycle.startInTarget(context.Background(), profiles.Profile{Kind: "agy"}, StartRequest{Name: "probe"}, "w1:p1")
-	if err != nil {
-		t.Fatalf("startInTarget() error = %v", err)
-	}
-	if backend.kind != "agy" || !reflect.DeepEqual(backend.args, []string{"--add-dir", root}) {
-		t.Fatalf("Herdr got kind %q args %#v, want agy with --add-dir %s", backend.kind, backend.args, root)
+	// Both names agy's profile can carry: Herdr's kind, and the integration's id.
+	for _, kind := range []string{"agy", "antigravity-cli"} {
+		backend.kind, backend.args = "", nil
+		err := lifecycle.startInTarget(context.Background(), profiles.Profile{ID: kind, Kind: kind}, StartRequest{Name: "probe"}, "w1:p1")
+		if err != nil {
+			t.Fatalf("startInTarget(%s) error = %v", kind, err)
+		}
+		if backend.kind != kind || !reflect.DeepEqual(backend.args, []string{"--add-dir", root}) {
+			t.Fatalf("Herdr got kind %q args %#v, want %s with --add-dir %s", backend.kind, backend.args, kind, root)
+		}
 	}
 }

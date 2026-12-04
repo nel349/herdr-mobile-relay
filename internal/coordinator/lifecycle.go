@@ -170,7 +170,7 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 	}
 
 	if l.herdr.CapabilityStatus().OneStepLaunch {
-		args, err := hermesProfileArgs(request.HermesProfile)
+		args, err := l.launchArgs(profile.Kind, request)
 		if err != nil {
 			return result, err
 		}
@@ -265,7 +265,7 @@ func (l *Lifecycle) startInTarget(ctx context.Context, profile profiles.Profile,
 		return errors.Join(herdr.ErrNotStarted, err)
 	}
 	if profile.Kind != "" {
-		agentArgs, err := kindAgentArgs(profile.Kind, request.HermesProfile, agentmail.FolderForAgents())
+		agentArgs, err := l.launchArgs(profile.Kind, request)
 		if err != nil {
 			return err
 		}
@@ -313,6 +313,12 @@ func (l *Lifecycle) startKindAgent(ctx context.Context, kind, name, paneID strin
 	}, wait)
 }
 
+// launchArgs is the agent-side argv for an agent started from the phone, the
+// same on both launch paths (Herdr's one-step launch and the older path).
+func (l *Lifecycle) launchArgs(kind string, request StartRequest) ([]string, error) {
+	return kindAgentArgs(kind, request.HermesProfile, agentmail.FolderForAgents())
+}
+
 // kindAgentArgs is the agent-side argv for a supported kind: Hermes' profile,
 // and for Antigravity CLI the agent-mail folder, when there is one, added to
 // its workspace so reading mail never has to leave its sandbox.
@@ -321,10 +327,17 @@ func kindAgentArgs(kind, hermesProfile, mailFolder string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if kind == "agy" && mailFolder != "" {
+	if isAntigravityKind(kind) && mailFolder != "" {
 		args = append(args, "--add-dir", mailFolder)
 	}
 	return args, nil
+}
+
+// isAntigravityKind answers whether a profile's kind starts Antigravity CLI:
+// Herdr's own kind is agy, and the profile found through Herdr's integration is
+// antigravity-cli.
+func isAntigravityKind(kind string) bool {
+	return kind == "agy" || kind == "antigravity-cli"
 }
 
 // hermesProfileArgs is the agent-side argv that selects a Hermes profile.

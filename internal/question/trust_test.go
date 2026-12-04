@@ -61,7 +61,7 @@ func TestClaudeTrustQuestionAboveNewerOutputIsHistory(t *testing.T) {
 	}
 }
 
-// Only Claude Code asks this; another agent's screen with the same words is not read as it.
+// Only Claude Code and Antigravity CLI ask this; another agent's screen with the same words is not read as it.
 func TestTrustQuestionIsReadOnlyForClaude(t *testing.T) {
 	if options, _, _ := liveApprovalDetails(trustScreen(t), "codex"); len(options) > 0 && strings.Contains(strings.Join(options, "|"), "trust") {
 		t.Fatalf("read for codex: %q", options)
