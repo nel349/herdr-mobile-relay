@@ -10,6 +10,7 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - A session started from the phone with a first message, in a folder its agent (Claude Code or Antigravity CLI) has not trusted yet, no longer loses that message: it used to be typed into the trust question, which the agent shows before reading anything. The relay keeps it, and sends it once the person trusts the folder from the phone's card; refusing the folder, or not answering within 30 minutes, drops it.
+- A question an agent asks that the relay cannot read is no longer only "open in the terminal": the phone also gets the end of the screen (up to 12 lines, line breaks kept) in a new `screen` field, to show what is asked. And the relay keeps each such screen as a small text file, readable only by you, in `unread-prompts` under its cache folder (the newest 100), so the next ones to teach it are known.
 
 ## [0.25.8-rc.1] - 2026-12-04
 

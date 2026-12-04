@@ -55,6 +55,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/support"
 	"github.com/0cv/herdr-mobile-relay/internal/tailscaleserve"
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
+	"github.com/0cv/herdr-mobile-relay/internal/unreadprompt"
 	relayupdate "github.com/0cv/herdr-mobile-relay/internal/update"
 	"github.com/0cv/herdr-mobile-relay/internal/upload"
 	"github.com/0cv/herdr-mobile-relay/internal/web"
@@ -2125,11 +2126,13 @@ func (s *Server) enrichBlockedTransition(ctx context.Context, agent *coordinator
 	if agent == nil {
 		return
 	}
+	var screen string
 	classification, err := classifyBlockedTransition(ctx, agent.Agent, s.openAsked(agent.PaneID), func(readCtx context.Context) (string, error) {
 		attemptCtx, cancel := context.WithTimeout(readCtx, 3*time.Second)
 		defer cancel()
 		read, readErr := s.herdrC.ReadPane(attemptCtx, agent.PaneID, 80, "ansi")
-		return string(read.Content), readErr
+		screen = string(read.Content)
+		return screen, readErr
 	})
 	if err != nil {
 		setAgentAttention(s.state, agent, question.Classification{
@@ -2138,7 +2141,26 @@ func (s *Server) enrichBlockedTransition(ctx context.Context, agent *coordinator
 		})
 		return
 	}
+	if classification.Kind == question.AttentionUnknown {
+		s.keepUnreadPrompt(agent, screen)
+	}
 	setAgentAttention(s.state, agent, classification)
+}
+
+// keepUnreadPrompt keeps the screen of a question the relay could not read, on this computer
+// only, so it can be taught next; the phone could only send the person to the terminal.
+func (s *Server) keepUnreadPrompt(agent *coordinator.AgentState, screen string) {
+	if s.cfg == nil || strings.TrimSpace(s.cfg.CacheDir) == "" {
+		return
+	}
+	path, err := unreadprompt.Keep(unreadprompt.Dir(s.cfg.CacheDir), agent.Agent, agent.PaneID, question.PlainScreen(screen), time.Now())
+	if err != nil {
+		s.logger.Warn("could not keep an unread prompt", "pane_id", agent.PaneID, "error", err)
+		return
+	}
+	if path != "" {
+		s.logger.Info("a question the relay could not read was kept", "agent", agent.Agent, "pane_id", agent.PaneID, "file", path)
+	}
 }
 
 func classifyBlockedTransition(
@@ -2187,6 +2209,7 @@ func setAgentAttention(
 	}
 	agent.AttentionKind = classification.Kind
 	agent.Prompt = classification.Prompt
+	agent.Screen = classification.Screen
 	agent.Command = classification.Command
 	agent.Options = nil
 	agent.ApprovalFingerprint = ""
@@ -2255,6 +2278,7 @@ func (s *Server) broadcastBlockedAttention(agent *coordinator.AgentState) {
 		"event_id":             agent.BlockedEventID,
 		"attention_kind":       agent.AttentionKind,
 		"prompt":               agent.Prompt,
+		"screen":               agent.Screen,
 		"command":              agent.Command,
 		"options":              agent.Options,
 		"approval_fingerprint": agent.ApprovalFingerprint,
@@ -3239,6 +3263,7 @@ func (s *Server) classifyPaneResponse(message, response map[string]any) map[stri
 	classification := question.ClassifyWith(content, agent, s.openAsked(paneID))
 	response["attention_kind"] = classification.Kind
 	response["prompt"] = classification.Prompt
+	response["screen"] = classification.Screen
 	response["command"] = classification.Command
 	response["options"] = classification.Options
 	response["interaction"] = classification.Interaction
@@ -4245,6 +4270,7 @@ func applyAgentDelta(agent *coordinator.AgentState, delta map[string]any) {
 		agent.AttentionKind = question.AttentionKind(fmt.Sprint(value))
 	}
 	setString("prompt", &agent.Prompt)
+	setString("screen", &agent.Screen)
 	setString("command", &agent.Command)
 	if value, exists := delta["options"]; exists {
 		agent.Options = nil

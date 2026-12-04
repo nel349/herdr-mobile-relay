@@ -28,7 +28,10 @@ type Classification struct {
 	Interaction      *Interaction
 	QuestionLayout   bool
 	ApprovalIdentity string
-	approvalSource   string
+	// Screen is, for a question the relay could not read, the end of the screen as the person
+	// would see it (up to 12 lines, line breaks kept), so the phone can show what is asked.
+	Screen         string
+	approvalSource string
 }
 
 func ApprovalFingerprint(classification Classification) string {
@@ -143,6 +146,7 @@ func ClassifyWith(text, agent string, record Record) Classification {
 		return Classification{
 			Kind:   AttentionUnknown,
 			Prompt: compact(PaneSummary(text), 500),
+			Screen: screenTail(PaneSummary(text), 1500),
 		}
 	}
 	if structuredControls {
@@ -196,7 +200,21 @@ func ClassifyWith(text, agent string, record Record) Classification {
 	return Classification{
 		Kind:   AttentionUnknown,
 		Prompt: compact(PaneSummary(text), 500),
+		Screen: screenTail(PaneSummary(text), 1500),
 	}
+}
+
+// screenTail keeps the end of a screen, whole lines, within limit characters.
+func screenTail(screen string, limit int) string {
+	lines := strings.Split(screen, "\n")
+	size := 0
+	for index := len(lines) - 1; index >= 0; index-- {
+		size += len([]rune(lines[index])) + 1
+		if size > limit {
+			return strings.Join(lines[index+1:], "\n")
+		}
+	}
+	return screen
 }
 
 func approvalSummaryLines(text, agent string) []string {
@@ -1235,4 +1253,10 @@ func TrustQuestionOpen(text, agent string) bool {
 func TrustsTheFolder(choice string) bool {
 	lower := strings.ToLower(strings.TrimSpace(choice))
 	return strings.HasPrefix(lower, "yes") && !strings.Contains(lower, "exit")
+}
+
+// PlainScreen is a pane's screen as plain text: no colours or cursor movement, one line per
+// terminal line, blank lines at the ends dropped.
+func PlainScreen(text string) string {
+	return strings.Trim(strings.Join(cleanLines(text), "\n"), "\n")
 }

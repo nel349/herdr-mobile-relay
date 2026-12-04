@@ -127,3 +127,26 @@ func TestTrustsTheFolder(t *testing.T) {
 		}
 	}
 }
+
+// A question the relay cannot read still says what is asked: the end of the screen, whole lines
+// with their breaks, for the phone to show.
+func TestUnreadQuestionCarriesTheEndOfTheScreen(t *testing.T) {
+	screen := "older output\n" + strings.Repeat("filler line\n", 20) + "Pick a colour for the theme\n  red / green / blue\n"
+	got := Classify(screen, "some-new-agent")
+	if got.Kind != AttentionUnknown {
+		t.Fatalf("kind = %q", got.Kind)
+	}
+	if !strings.HasSuffix(got.Screen, "Pick a colour for the theme\nred / green / blue") {
+		t.Fatalf("screen does not end with the question:\n%s", got.Screen)
+	}
+	if lines := strings.Count(got.Screen, "\n") + 1; lines > 12 {
+		t.Fatalf("%d lines, want at most 12", lines)
+	}
+	if strings.Contains(got.Screen, "older output") {
+		t.Fatal("the screen's start was kept instead of its end")
+	}
+	long := strings.Repeat("x", 1000) + "\n" + strings.Repeat("y", 1000) + "\nlast"
+	if tail := screenTail(long, 1500); tail != strings.Repeat("y", 1000)+"\nlast" {
+		t.Fatalf("tail keeps %d characters, want the whole last lines within 1500", len(tail))
+	}
+}

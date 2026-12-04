@@ -40,31 +40,33 @@ type AgentState struct {
 	// RecordChangedAt is when the session's own record last changed, in epoch
 	// milliseconds, found by the server when the relay does not know the time
 	// itself. It stands in for an unknown UpdatedAt and is never sent.
-	RecordChangedAt              int64                  `json:"-"`
-	LastActiveAt                 int64                  `json:"last_active_at,omitempty"`
-	LastSeenAt                   int64                  `json:"last_seen_at,omitempty"`
-	ActivitySeq                  int64                  `json:"activity_seq,omitempty"`
-	BlockedEventID               string                 `json:"event_id,omitempty"`
-	AttentionKind                question.AttentionKind `json:"attention_kind,omitempty"`
-	Prompt                       string                 `json:"prompt,omitempty"`
-	Command                      string                 `json:"command,omitempty"`
-	Options                      []string               `json:"options,omitempty"`
-	ApprovalFingerprint          string                 `json:"approval_fingerprint,omitempty"`
-	Interaction                  *question.Interaction  `json:"interaction,omitempty"`
-	QuestionLayout               bool                   `json:"question_layout,omitempty"`
-	InteractionID                string                 `json:"-"`
-	SessionID                    string                 `json:"-"`
-	SessionKind                  string                 `json:"-"`
-	ConversationProcess          string                 `json:"-"`
-	ConversationSource           string                 `json:"-"`
-	ConversationInferred         bool                   `json:"-"`
-	ConversationInferredOwner    string                 `json:"conversation_inferred_owner,omitempty"`
-	ConversationReason           string                 `json:"-"`
-	ConversationHistoryAvailable bool                   `json:"conversation_history_available,omitempty"`
-	PaneRevision                 int                    `json:"-"`
-	StateRevision                int64                  `json:"pane_revision,omitempty"`
-	ScrollMaxOffset              int                    `json:"-"`
-	ForegroundCwd                string                 `json:"-"`
+	RecordChangedAt int64                  `json:"-"`
+	LastActiveAt    int64                  `json:"last_active_at,omitempty"`
+	LastSeenAt      int64                  `json:"last_seen_at,omitempty"`
+	ActivitySeq     int64                  `json:"activity_seq,omitempty"`
+	BlockedEventID  string                 `json:"event_id,omitempty"`
+	AttentionKind   question.AttentionKind `json:"attention_kind,omitempty"`
+	Prompt          string                 `json:"prompt,omitempty"`
+	// Screen is the end of the screen of a question the relay could not read.
+	Screen                       string                `json:"screen,omitempty"`
+	Command                      string                `json:"command,omitempty"`
+	Options                      []string              `json:"options,omitempty"`
+	ApprovalFingerprint          string                `json:"approval_fingerprint,omitempty"`
+	Interaction                  *question.Interaction `json:"interaction,omitempty"`
+	QuestionLayout               bool                  `json:"question_layout,omitempty"`
+	InteractionID                string                `json:"-"`
+	SessionID                    string                `json:"-"`
+	SessionKind                  string                `json:"-"`
+	ConversationProcess          string                `json:"-"`
+	ConversationSource           string                `json:"-"`
+	ConversationInferred         bool                  `json:"-"`
+	ConversationInferredOwner    string                `json:"conversation_inferred_owner,omitempty"`
+	ConversationReason           string                `json:"-"`
+	ConversationHistoryAvailable bool                  `json:"conversation_history_available,omitempty"`
+	PaneRevision                 int                   `json:"-"`
+	StateRevision                int64                 `json:"pane_revision,omitempty"`
+	ScrollMaxOffset              int                   `json:"-"`
+	ForegroundCwd                string                `json:"-"`
 	// TabPanes are the other terminals in the agent's tab: shells with no agent of their own.
 	TabPanes []TabPane `json:"tab_panes,omitempty"`
 }
@@ -846,6 +848,7 @@ func clearBlockedDetails(agent *AgentState) {
 	agent.BlockedEventID = ""
 	agent.AttentionKind = ""
 	agent.Prompt = ""
+	agent.Screen = ""
 	agent.Command = ""
 	agent.Options = nil
 	agent.ApprovalFingerprint = ""
@@ -858,6 +861,7 @@ func copyBlockedDetails(destination, source *AgentState) {
 	destination.BlockedEventID = source.BlockedEventID
 	destination.AttentionKind = source.AttentionKind
 	destination.Prompt = source.Prompt
+	destination.Screen = source.Screen
 	destination.Command = source.Command
 	destination.Options = append([]string(nil), source.Options...)
 	destination.ApprovalFingerprint = source.ApprovalFingerprint
@@ -1026,6 +1030,7 @@ func applyAttentionClassification(
 		agent.InteractionID != nextInteractionID
 	agent.AttentionKind = classification.Kind
 	agent.Prompt = classification.Prompt
+	agent.Screen = classification.Screen
 	agent.Command = classification.Command
 	agent.Options = options
 	agent.ApprovalFingerprint = nextApprovalFingerprint
@@ -1054,6 +1059,7 @@ func blockedDetailsEqual(left, right *AgentState) bool {
 	return left.BlockedEventID == right.BlockedEventID &&
 		left.AttentionKind == right.AttentionKind &&
 		left.Prompt == right.Prompt &&
+		left.Screen == right.Screen &&
 		left.Command == right.Command &&
 		stringSlicesEqual(left.Options, right.Options) &&
 		left.ApprovalFingerprint == right.ApprovalFingerprint &&
