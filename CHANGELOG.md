@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.1] - 2026-12-04
+
+### Changed
+
+- Builds between releases are release candidates of the next one (0.25.8-rc.1, rc.2, …) instead of new versions. The installer, the packaging, the web app's build and its update check accept them, and order a release candidate before its release and after the release before it. In-app updates still only ever offer a release.
+
 ## [0.25.7] - 2026-12-04
 
 ### Fixed

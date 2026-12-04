@@ -17,7 +17,7 @@ export function validateReleaseFixture(root: string, mutate?: (bundle: string) =
   }
   writeFileSync(join(frontend, 'build-versions.json'), JSON.stringify({ ...versions, assets: identity.assets }));
   const manifest = readFileSync(join(repository, 'herdr-plugin.toml'), 'utf8');
-  writeFileSync(join(root, 'herdr-plugin.toml'), manifest.replace(/^version = "[0-9]+\.[0-9]+\.[0-9]+"$/m, `version = "${identity.version}"`));
+  writeFileSync(join(root, 'herdr-plugin.toml'), manifest.replace(/^version = "[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?"$/m, `version = "${identity.version}"`));
   mutate?.(bundle);
   return spawnSync('bun', [join(scripts, 'validate-build.mjs'), bundle], { encoding: 'utf8', timeout: 30_000 });
 }

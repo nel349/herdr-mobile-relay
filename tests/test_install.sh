@@ -320,7 +320,7 @@ run_api_install() {
     api_root="$WORK_DIR/api-$1"
     mkdir -p "$api_root/home" "$api_root/tmp"
     : > "$api_root/urls"
-    PATH="$2" HOME="$api_root/home" TMPDIR="$api_root/tmp" VERSION=1.2.3 API_URL_LOG="$api_root/urls" \
+    PATH="$2" HOME="$api_root/home" TMPDIR="$api_root/tmp" VERSION="${3:-1.2.3}" API_URL_LOG="$api_root/urls" \
         /bin/sh "$REPO_DIR/install.sh" > "$api_root/install.log" 2>&1 || true
 }
 
@@ -333,6 +333,22 @@ run_api_install no-git "$api_bin"
 grep -q 'api.github.com/repos/0cv/herdr-mobile-relay/commits/v1.2.3' "$WORK_DIR/api-no-git/urls"
 grep -q "GitHub's limit of 60 requests an hour from this network is used up. Try again after [0-9][0-9]:[0-9][0-9] UTC, or sign in with GitHub CLI" "$WORK_DIR/api-no-git/install.log"
 ! grep -q 'private repositories require' "$WORK_DIR/api-no-git/install.log"
+
+# A release candidate is installed by its own tag, like a release.
+run_api_install rc "$git_bin:$api_bin" 1.2.3-rc.4
+grep -q 'ls-remote https://github.com/0cv/herdr-mobile-relay.git refs/tags/v1.2.3-rc.4' "$WORK_DIR/api-rc/urls"
+! grep -q 'VERSION must use' "$WORK_DIR/api-rc/install.log"
+run_api_install rc-with-v "$git_bin:$api_bin" v1.2.3-rc.12
+grep -q 'refs/tags/v1.2.3-rc.12' "$WORK_DIR/api-rc-with-v/urls"
+# Anything else is refused before anything is downloaded.
+for bad in 1.2 1.2.3.4 1.2.3-rc 1.2.3-rc. 1.2.3-rc.0 1.2.3-rc.01 1.2.3-rc.a 1.2.3-beta.1 1.2.3-rc.1-rc.2 -rc.1 latest; do
+    run_api_install bad "$git_bin:$api_bin" "$bad"
+    grep -q 'VERSION must use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N' "$WORK_DIR/api-bad/install.log" || {
+        echo "installer accepted VERSION=$bad" >&2
+        exit 1
+    }
+    [ ! -s "$WORK_DIR/api-bad/urls" ] || { echo "installer reached the network for VERSION=$bad" >&2; exit 1; }
+done
 
 run_signal_install wget commits
 run_signal_install wget archive

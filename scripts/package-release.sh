@@ -22,7 +22,7 @@ OUTPUT_DIR=${3:-"$REPO_DIR/dist/release"}
 case "$VERSION" in
     v*) VERSION=${VERSION#v} ;;
 esac
-SOURCE_VERSION=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$REPO_DIR/herdr-plugin.toml")
+SOURCE_VERSION=$(sed -n 's/^version = "\([0-9.]*\(-rc\.[0-9]*\)\{0,1\}\)"$/\1/p' "$REPO_DIR/herdr-plugin.toml")
 [ "$VERSION" = "$SOURCE_VERSION" ] || {
     echo "requested release version $VERSION does not match herdr-plugin.toml $SOURCE_VERSION" >&2
     exit 1

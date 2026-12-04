@@ -59,6 +59,20 @@ describe('release updates', () => {
     expect(newerVersion('0.7.0', '0.7.0')).toBe(false);
   });
 
+  it('orders release candidates before their release', () => {
+    expect(semverTuple('1.2.3-rc.4')).toEqual([1, 2, 3]);
+    for (const bad of ['1.2.3-rc', '1.2.3-rc.0', '1.2.3-rc.01', '1.2.3-beta.1', '1.2.3-rc.1-rc.2']) {
+      expect(semverTuple(bad)).toBeNull();
+    }
+    expect(newerVersion('0.25.8-rc.2', '0.25.8-rc.1')).toBe(true);
+    expect(newerVersion('0.25.8-rc.10', '0.25.8-rc.9')).toBe(true);
+    expect(newerVersion('0.25.8', '0.25.8-rc.3')).toBe(true);
+    expect(newerVersion('0.25.8-rc.1', '0.25.7')).toBe(true);
+    expect(newerVersion('0.25.8-rc.3', '0.25.8')).toBe(false);
+    expect(newerVersion('0.25.8-rc.1', '0.25.8-rc.1')).toBe(false);
+    expect(newerVersion('0.25.7', '0.25.8-rc.1')).toBe(false);
+  });
+
   it('treats a same-version asset bump as an available update', () => {
     expect(appUpdateAvailable({ version: APP_VERSION, assets: APP_ASSET_VERSION + 1 })).toBe(true);
     expect(appUpdateAvailable({ version: APP_VERSION, assets: APP_ASSET_VERSION })).toBe(false);

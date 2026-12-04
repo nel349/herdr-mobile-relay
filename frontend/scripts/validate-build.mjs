@@ -8,8 +8,8 @@ import { validatePagesHeaders, validatePagesRedirects } from './pages-policy.ts'
 
 const root = resolve(process.argv[2] || 'dist');
 const pluginManifest = await readFile(new URL('../../herdr-plugin.toml', import.meta.url), 'utf8');
-const productVersion = pluginManifest.match(/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/m)?.[1];
-if (!productVersion) throw new Error('herdr-plugin.toml must declare a MAJOR.MINOR.PATCH version');
+const productVersion = pluginManifest.match(/^version = "((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?)"$/m)?.[1];
+if (!productVersion) throw new Error('herdr-plugin.toml must declare a MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N version');
 const required = [
   '_headers',
   '_redirects',
@@ -117,7 +117,7 @@ if (descriptor.schema !== 1
   || descriptor.assets !== versions.assets
   || !/^[a-f0-9]{64}$/.test(descriptor.build)
   || typeof descriptor.entry !== 'string'
-  || !/^\/builds\/[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[a-f0-9]{16,64}\/index\.html$/.test(descriptor.entry)) {
+  || !/^\/builds\/[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?-[0-9]+-[a-f0-9]{16,64}\/index\.html$/.test(descriptor.entry)) {
   throw new Error('release.json has an invalid build identity');
 }
 const descriptorFiles = descriptor.files;

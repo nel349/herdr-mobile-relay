@@ -76,20 +76,30 @@ export const updateProgressPlan = writable<UpdateProgressPlan | null>(null);
 let checking: Promise<AppUpdateStatus> | null = null;
 let relayUpstreamVersion = APP_VERSION;
 
-export function semverTuple(value: string): [number, number, number] | null {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+// A release, 1.2.3, or a release candidate of it, 1.2.3-rc.4: rc is 0 for a release.
+function versionParts(value: string): { core: [number, number, number]; rc: number } | null {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?$/.exec(value);
+  if (!match) return null;
+  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], rc: match[4] ? Number(match[4]) : 0 };
 }
 
+export function semverTuple(value: string): [number, number, number] | null {
+  return versionParts(value)?.core ?? null;
+}
+
+// Release candidates come before their release: 1.2.3-rc.1 < 1.2.3-rc.2 < 1.2.3 < 1.2.4-rc.1.
 export function newerVersion(candidate: string, current: string): boolean {
-  const next = semverTuple(candidate);
-  const installed = semverTuple(current);
+  const next = versionParts(candidate);
+  const installed = versionParts(current);
   if (!next || !installed) return false;
-  for (let index = 0; index < next.length; index += 1) {
-    if (next[index] === installed[index]) continue;
-    return next[index] > installed[index];
+  for (let index = 0; index < next.core.length; index += 1) {
+    if (next.core[index] === installed.core[index]) continue;
+    return next.core[index] > installed.core[index];
   }
-  return false;
+  if (next.rc === installed.rc) return false;
+  if (next.rc === 0) return true;
+  if (installed.rc === 0) return false;
+  return next.rc > installed.rc;
 }
 export function relayNeedsManualBootstrap(
   connection: Pick<RelayConnectionView, 'appDeploy' | 'capabilities' | 'releaseVersion' | 'update'>,

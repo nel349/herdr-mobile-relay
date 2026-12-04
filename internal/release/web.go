@@ -40,10 +40,10 @@ type WebDescriptorFile struct {
 }
 
 var (
-	webBuildEntryPattern = regexp.MustCompile(`^builds/[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[a-f0-9]{16,64}/index\.html$`)
+	webBuildEntryPattern = regexp.MustCompile(`^builds/[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?-[0-9]+-[a-f0-9]{16,64}/index\.html$`)
 	webScriptPathPattern = regexp.MustCompile(`^assets/app-[a-f0-9]{64}\.js$`)
 	webStylePathPattern  = regexp.MustCompile(`^assets/app-[a-f0-9]{64}\.css$`)
-	webVersionPattern    = regexp.MustCompile(`^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$`)
+	webVersionPattern    = regexp.MustCompile(`^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?$`)
 	webScriptTagPattern  = regexp.MustCompile(`(?is)<script\b[^>]*>`)
 	webStyleTagPattern   = regexp.MustCompile(`(?is)<link\b[^>]*>`)
 	webAttributePattern  = regexp.MustCompile(`(?i)([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*["']([^"']*)["']`)

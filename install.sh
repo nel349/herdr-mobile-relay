@@ -384,11 +384,19 @@ main() {
     version=${VERSION:-${1:-}}
     [ -n "$version" ] || fatal "an exact VERSION is required; unpinned latest installs are refused"
     version=${version#v}
+    # A release, or a release candidate of the next one: 1.2.3, or 1.2.3-rc.4.
     case "$version" in
-        *[!0-9.]*|.*|*..*|*.) fatal "VERSION must use MAJOR.MINOR.PATCH" ;;
+        *-rc.*) version_core=${version%-rc.*} version_rc=${version##*-rc.} ;;
+        *) version_core=$version version_rc=1 ;;
     esac
-    [ "$(printf '%s' "$version" | awk -F. '{print NF}')" -eq 3 ] ||
-        fatal "VERSION must use MAJOR.MINOR.PATCH"
+    case "$version_rc" in
+        '' | 0* | *[!0-9]*) fatal "VERSION must use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N" ;;
+    esac
+    case "$version_core" in
+        '' | *[!0-9.]* | .* | *..* | *.) fatal "VERSION must use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N" ;;
+    esac
+    [ "$(printf '%s' "$version_core" | awk -F. '{print NF}')" -eq 3 ] ||
+        fatal "VERSION must use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N"
 
     os=$(detect_os)
     arch=$(detect_arch)
