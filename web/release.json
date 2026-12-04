@@ -1,23 +1,23 @@
 {
   "schema": 1,
-  "version": "0.25.5",
-  "assets": 494,
-  "build": "eab3c798f91aecbedbbf2b4236f96a1d152983d9f52458d9853a0ec6f32e58ef",
-  "entry": "/builds/0.25.5-494-eab3c798f91aecbe/index.html",
+  "version": "0.25.6",
+  "assets": 495,
+  "build": "ca309fa2b8e018af8e055da7611ea00dbcd2e3aea16a5a430c4e616da78fea57",
+  "entry": "/builds/0.25.6-495-ca309fa2b8e018af/index.html",
   "files": {
     "entry": {
-      "path": "builds/0.25.5-494-eab3c798f91aecbe/index.html",
-      "sha256": "b9da2f886a054554c887aae896c9f5e0ab9bff8f60edbaeb10c165b404489d0f",
-      "integrity": "sha256-udoviGoFRVTIh6rolsn14Kub/49g7brrEMFltARInQ8=",
-      "brotli_sha256": "f65bf4c212c41e3ffbf44cb3fed46167f6c74a90d67e6a6ea3f0f70965190870",
-      "brotli_integrity": "sha256-9lv0whLEHj/79Eyz/tRhZ/bHSpDWfmpuo/D3CWUZCHA="
+      "path": "builds/0.25.6-495-ca309fa2b8e018af/index.html",
+      "sha256": "bd877fca25fad47a98a85cf97a3c9e333778635a36c6941731f1e8eb1f8d9a89",
+      "integrity": "sha256-vYd/yiX61HqYqFz5ejyeMzd4Y1o2xpQXMfHo6x+Nmok=",
+      "brotli_sha256": "cdf0fd186a6d890cd84bee6f16e51b2c6c99cea9a10ff382324569e9a68b6fb2",
+      "brotli_integrity": "sha256-zfD9GGptiQzYS+5vFuUbLGyZzqmhD/OCMkVp6aaLb7I="
     },
     "javascript": {
-      "path": "assets/app-ad7a0db1981ebd4f217796c0676959e51d0b0bb8080caca1f66dd3d2552eb774.js",
-      "sha256": "ad7a0db1981ebd4f217796c0676959e51d0b0bb8080caca1f66dd3d2552eb774",
-      "integrity": "sha256-rXoNsZgevU8hd5bAZ2lZ5R0LC7gIDKyh9m3T0lUut3Q=",
-      "brotli_sha256": "791c3f46fd92f97d4b33ad5a0a0c4330052f0396f345166674afbdb44a61356a",
-      "brotli_integrity": "sha256-eRw/Rv2S+X1LM61aCgxDMAUvA5bzRRZmdK+9tEphNWo="
+      "path": "assets/app-e6190ff9eabb8d56f990c605566391999a1b0a7cee035ff11ea977b04f59c31b.js",
+      "sha256": "e6190ff9eabb8d56f990c605566391999a1b0a7cee035ff11ea977b04f59c31b",
+      "integrity": "sha256-5hkP+eq7jVb5kMYFVmORmZobCnzuA1/xHql3sE9Zwxs=",
+      "brotli_sha256": "9e638213f379ea2ecafb5b3ea6db2e9e6476a47de6dd9789eeb52d89c0ed8b45",
+      "brotli_integrity": "sha256-nmOCE/N56i7K+1s+ptsunmR2pH3m3ZeJ7rUticDti0U="
     },
     "stylesheet": {
       "path": "assets/app-b43b657a15ca3aad8c8181eab513263693022eab31dd59f37c875541b4f131c8.css",
