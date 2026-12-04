@@ -88,3 +88,42 @@ func TestAgyChromeIsAllowedOnlyUnderAgysFooter(t *testing.T) {
 		t.Fatalf("mode and usage lines under Claude's footer were accepted: %q", options)
 	}
 }
+
+// The relay keeps a new session's first message while either agent asks to trust its folder, and
+// only then: another agent's screen, or the question answered, is not it.
+func TestTrustQuestionOpenForClaudeAndAgyOnly(t *testing.T) {
+	claude, err := os.ReadFile("testdata/claude-trust/trust.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		screen, agent string
+		want          bool
+	}{
+		{agyTrustScreen(t), "agy", true},
+		{agyTrustScreen(t), "antigravity-cli", true},
+		{string(claude), "claude", true},
+		{agyTrustScreen(t), "codex", false},
+		{agyTrustScreen(t) + "\nI read the folder. What should we work on?\n", "agy", false},
+		{"❯ \n", "claude", false},
+	}
+	for _, c := range cases {
+		if got := TrustQuestionOpen(c.screen, c.agent); got != c.want {
+			t.Errorf("%s: TrustQuestionOpen = %v, want %v", c.agent, got, c.want)
+		}
+	}
+}
+
+func TestTrustsTheFolder(t *testing.T) {
+	for choice, want := range map[string]bool{
+		"Yes, I trust this folder": true,
+		"Yes, proceed":             true,
+		"No, exit":                 false,
+		"Yes, but exit":            false,
+		"":                         false,
+	} {
+		if got := TrustsTheFolder(choice); got != want {
+			t.Errorf("TrustsTheFolder(%q) = %v, want %v", choice, got, want)
+		}
+	}
+}

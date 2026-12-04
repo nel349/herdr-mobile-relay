@@ -123,6 +123,9 @@ func (d *Dispatcher) handleApproval(ctx context.Context, receivedAt time.Time, r
 		); err != nil {
 			return EffectResult{Result: d.failErr(requestID, "approval", paneID, err)}
 		}
+		if question.TrustQuestionOpen(string(read.Content), current.Agent) {
+			d.afterTrustAnswered(paneID, current.Agent, payload.Choice)
+		}
 		accepted := completed(requestID, "approval", paneID, nil)
 		accepted.Phase = "accepted"
 		return EffectResult{Result: accepted}

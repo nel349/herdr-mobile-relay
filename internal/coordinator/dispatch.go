@@ -71,6 +71,8 @@ type Dispatcher struct {
 	watcherCancel    context.CancelFunc
 	watcherClosed    bool
 	watcherWG        sync.WaitGroup
+	// firstPrompts keeps a new session's first message while its agent asks to trust the folder.
+	firstPrompts firstPrompts
 
 	// testGates is a deterministic pre-admission hook retained for the existing
 	// package tests. Production never creates an entry and never takes a lock.
@@ -803,6 +805,12 @@ func (d *Dispatcher) handleAgentStart(ctx context.Context, receivedAt time.Time,
 					}
 					return herdr.CheckDispatch(ctx)
 				})
+				// A new folder: the agent asks to trust it first, and would swallow the message.
+				// It is kept, and sent once the person trusts the folder from the phone.
+				if d.trustQuestionOpen(promptCtx, started.PaneID, startedAgentName(profile, request)) {
+					d.firstPrompts.keep(started.PaneID, requestID, request.Prompt, time.Now())
+					return EffectResult{Result: completed(requestID, "submit_prompt", started.PaneID, map[string]any{"kept_until_trusted": true})}
+				}
 				if err := d.deliverPrompt(promptCtx, token, request.Prompt, requiresEnter); err != nil {
 					return EffectResult{Result: d.failErr(requestID, "submit_prompt", started.PaneID, err)}
 				}

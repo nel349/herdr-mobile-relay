@@ -1217,3 +1217,22 @@ func claudeTrustAsks(lines []string) []string {
 	}
 	return nil
 }
+
+// TrustQuestionOpen answers whether the screen is a folder-trust question, Claude Code's or
+// Antigravity CLI's, asked now: the question a session started in a new folder stops on before
+// it reads anything typed to it.
+func TrustQuestionOpen(text, agent string) bool {
+	normalized := strings.ToLower(agent)
+	if !strings.Contains(normalized, "claude") && !isAgyAgent(normalized) {
+		return false
+	}
+	options, _, _ := claudeTrustDetails(cleanLines(text))
+	return len(options) > 0
+}
+
+// TrustsTheFolder answers whether a choice of the trust question trusts the folder, rather than
+// refusing it ("No, exit").
+func TrustsTheFolder(choice string) bool {
+	lower := strings.ToLower(strings.TrimSpace(choice))
+	return strings.HasPrefix(lower, "yes") && !strings.Contains(lower, "exit")
+}
