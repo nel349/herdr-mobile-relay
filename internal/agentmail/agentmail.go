@@ -78,6 +78,23 @@ func DefaultOptions(ownerLogin func() (string, error), logger *slog.Logger) Opti
 	}
 }
 
+// FolderForAgents answers the mail folder a session started by the relay should
+// be allowed to use, or "" when agent-mail is not installed here or is turned
+// off. Antigravity CLI runs commands in a sandbox that may not change files
+// outside its project, so reading mail (which deletes what it read) would step
+// out of the sandbox and ask the person every time; started with this folder
+// added, it asks nothing.
+func FolderForAgents() string {
+	options := DefaultOptions(nil, nil)
+	if _, err := os.Stat(options.OffFlag); err == nil {
+		return ""
+	}
+	if info, err := os.Stat(filepath.Join(options.Root, "bin")); err != nil || !info.IsDir() {
+		return ""
+	}
+	return options.Root
+}
+
 // Handler serves POST /mail.
 type Handler struct {
 	opts Options

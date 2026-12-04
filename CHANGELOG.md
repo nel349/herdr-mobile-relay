@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.6] - 2026-12-04
+
+### Fixed
+
+- An Antigravity CLI session started from the phone reads agent-mail without asking: it starts with the agent-mail folder added to its workspace (`--add-dir`), so reading a message, which deletes it, stays inside agy's sandbox instead of stepping out of it and asking the person each time. Only when agent-mail is installed here and not turned off; other agents start as before.
+
 ## [0.25.5] - 2026-12-03
 
 ### Fixed

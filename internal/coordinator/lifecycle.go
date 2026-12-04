@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0cv/herdr-mobile-relay/internal/agentmail"
 	"github.com/0cv/herdr-mobile-relay/internal/backend"
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
 	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
@@ -264,7 +265,7 @@ func (l *Lifecycle) startInTarget(ctx context.Context, profile profiles.Profile,
 		return errors.Join(herdr.ErrNotStarted, err)
 	}
 	if profile.Kind != "" {
-		agentArgs, err := hermesProfileArgs(request.HermesProfile)
+		agentArgs, err := kindAgentArgs(profile.Kind, request.HermesProfile, agentmail.FolderForAgents())
 		if err != nil {
 			return err
 		}
@@ -310,6 +311,20 @@ func (l *Lifecycle) startKindAgent(ctx context.Context, kind, name, paneID strin
 		_, err := l.herdr.StartAgent(ctx, name, kind, paneID, remainingTimeoutMS(ctx), agentArgs...)
 		return err
 	}, wait)
+}
+
+// kindAgentArgs is the agent-side argv for a supported kind: Hermes' profile,
+// and for Antigravity CLI the agent-mail folder, when there is one, added to
+// its workspace so reading mail never has to leave its sandbox.
+func kindAgentArgs(kind, hermesProfile, mailFolder string) ([]string, error) {
+	args, err := hermesProfileArgs(hermesProfile)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "agy" && mailFolder != "" {
+		args = append(args, "--add-dir", mailFolder)
+	}
+	return args, nil
 }
 
 // hermesProfileArgs is the agent-side argv that selects a Hermes profile.
