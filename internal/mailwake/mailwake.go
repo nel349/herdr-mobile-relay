@@ -209,6 +209,8 @@ func PromptEmpty(screen, kind string) bool {
 	// A suggestion the agent offers in the empty prompt (Claude Code's "yes, send the reply") is
 	// drawn faint; text the person typed never is.
 	screen = faint.ReplaceAllString(screen, "")
+	// Terminal lines end in "\r\n"; a bare prompt is "\r" short of the end of its line.
+	screen = strings.ReplaceAll(screen, "\r", "")
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "agy", "antigravity-cli", "antigravity":
 		lines := agyInput.FindAllStringSubmatch(ansi.ReplaceAllString(screen, ""), -1)

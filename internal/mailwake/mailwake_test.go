@@ -253,3 +253,26 @@ func TestASuggestionInTheEmptyPromptIsNotTypedText(t *testing.T) {
 		t.Fatal("typed text was read as an empty prompt")
 	}
 }
+
+// agy 1.5.24 after a turn, as Herdr reads it with colours: every line ends in "\r\n", and the
+// empty prompt is a bare ">" (the mode placeholder shows only before the first message).
+func TestAgyEmptyPromptAfterATurn(t *testing.T) {
+	data, err := os.ReadFile("testdata/agy-after-a-turn.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := string(data)
+	if !strings.Contains(screen, "\r\n") {
+		t.Fatal("the fixture lost its line endings")
+	}
+	if !PromptEmpty(screen, "agy") {
+		t.Fatal("agy's empty prompt after a turn was read as holding text")
+	}
+	typed := strings.Replace(screen, "\x1b[38;5;12m>\x1b[0m\r\n", "\x1b[38;5;12m>\x1b[0m half typed\r\n", 1)
+	if typed == screen {
+		t.Fatal("the fixture's prompt line was not found")
+	}
+	if PromptEmpty(typed, "agy") {
+		t.Fatal("text typed after a turn was read as an empty prompt")
+	}
+}
