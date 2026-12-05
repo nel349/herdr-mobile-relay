@@ -202,6 +202,12 @@ func TestStartRefusesANameAlreadyInUse(t *testing.T) {
 	if backend.launchEffects.Load() != 0 {
 		t.Fatal("a session was opened for a name in use")
 	}
+	// The phone is told why, in its own words, and that nothing was started.
+	result := (&Dispatcher{logger: testLogger()}).failErr("request-1", "agent_start", "", err)
+	data, _ := result.Data.(map[string]any)
+	if result.Phase != "not_started" || result.Error != "A session named \u201ctyped-probe\u201d is already running. Pick another name" || data["code"] != "name_in_use" {
+		t.Fatalf("result = %+v, want the refusal explained to the phone", result)
+	}
 	if !lifecycle.nameInUse(ctx, "typed-probe") || lifecycle.nameInUse(ctx, "other") {
 		t.Fatal("nameInUse answered wrong")
 	}

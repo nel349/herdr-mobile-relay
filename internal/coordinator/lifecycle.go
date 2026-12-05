@@ -139,7 +139,7 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 	}
 
 	if l.nameInUse(ctx, request.Name) {
-		return StartResult{}, fmt.Errorf("a session named %q is already running; pick another name", request.Name)
+		return StartResult{}, &NameInUseError{Name: request.Name}
 	}
 
 	deadline, ok := ctx.Deadline()
@@ -420,6 +420,13 @@ func remainingTimeoutMS(ctx context.Context) int {
 		return 0
 	}
 	return int(min(remaining, agentStartProcessTimeoutMS))
+}
+
+// NameInUseError refuses a start under a name another session already uses.
+type NameInUseError struct{ Name string }
+
+func (e *NameInUseError) Error() string {
+	return fmt.Sprintf("a session named %q is already running; pick another name", e.Name)
 }
 
 // nameInUse answers whether another session already runs under this name. Herdr keeps names

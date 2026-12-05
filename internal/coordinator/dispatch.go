@@ -997,7 +997,12 @@ func (d *Dispatcher) failErr(requestID, action, paneID string, err error) *Comma
 	public := "Command failed"
 	var data any
 	var asking *ShellAskingError
+	var nameInUse *NameInUseError
 	switch {
+	case errors.As(err, &nameInUse):
+		phase = "not_started"
+		public = "A session named \u201c" + nameInUse.Name + "\u201d is already running. Pick another name"
+		data = map[string]any{"code": "name_in_use"}
 	case errors.As(err, &asking):
 		phase = "not_started"
 		public = "The new terminal on the laptop is asking \u201c" + asking.Question + "\u201d. Answer it there, then start again"
