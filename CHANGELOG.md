@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.9] - 2026-12-04
+
+### Fixed
+
+- A session that listened for its own agent-mail took each message the moment it came, so the relay found the inbox empty and never told the session, and Antigravity CLI, hearing of the finished listener in the middle of a turn, could leave the message unread. While the relay can wake a session (exactly one session here has its name), it keeps a marker, `.relay-wakes`, in that session's mail folder; agent-mail's `next` sees it and does not wait for mail there. The marker goes when the session closes, when agent-mail is turned off and when the relay stops.
+
 ## [0.25.8-rc.8] - 2026-12-04
 
 ### Fixed

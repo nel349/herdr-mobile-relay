@@ -60,6 +60,8 @@ type Options struct {
 type Waker struct {
 	opts Options
 	told map[string]string
+	// marked holds the sessions whose inbox carries the Marker, with when it was last renewed.
+	marked map[string]time.Time
 	// unmatched remembers inboxes already logged as having no single session to tell, so the
 	// log says it once per message rather than every few seconds.
 	unmatched map[string]string
@@ -69,13 +71,14 @@ func New(opts Options) *Waker {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Waker{opts: opts, told: map[string]string{}, unmatched: map[string]string{}}
+	return &Waker{opts: opts, told: map[string]string{}, unmatched: map[string]string{}, marked: map[string]time.Time{}}
 }
 
 // Run looks at the inboxes every few seconds until ctx ends.
 func (w *Waker) Run(ctx context.Context) {
 	ticker := time.NewTicker(Every)
 	defer ticker.Stop()
+	defer w.unmarkAll()
 	for {
 		select {
 		case <-ctx.Done():
@@ -89,11 +92,14 @@ func (w *Waker) Run(ctx context.Context) {
 // Tick tells every idle session about mail that arrived since it was last told.
 func (w *Waker) Tick(ctx context.Context) {
 	if w.opts.Off != nil && w.opts.Off() {
+		w.unmarkAll()
 		return
 	}
 	if info, err := os.Stat(filepath.Join(w.opts.Root, "bin")); err != nil || !info.IsDir() {
 		return
 	}
+	agents := w.opts.Agents()
+	w.mark(agents, time.Now())
 	inboxes := w.inboxes()
 	for session := range w.told {
 		if _, ok := inboxes[session]; !ok {
@@ -103,7 +109,6 @@ func (w *Waker) Tick(ctx context.Context) {
 	if len(inboxes) == 0 {
 		return
 	}
-	agents := w.opts.Agents()
 	for session, newest := range inboxes {
 		if w.told[session] == newest {
 			continue
@@ -133,6 +138,71 @@ func (w *Waker) Tick(ctx context.Context) {
 		w.told[session] = newest
 		w.opts.Logger.Info("told a session about its agent-mail", "session", session, "pane_id", agent.PaneID, "from", from)
 	}
+}
+
+// Marker is the file the waker keeps in a session's mail folder, ~/.agent-mail/<session>/, while
+// it can wake that session: exactly one session here has that name. agent-mail's next, asked to
+// wait for mail, sees it and ends at once without taking any: a session that listened for itself
+// took each message the moment it came, so the waker found the inbox empty and never told it,
+// and an agent that hears of a finished background command in the middle of a turn (Antigravity
+// CLI) could leave the message unread (4 Dec 2026). The waker renews the marker every
+// MarkerRenew; next counts one older than a minute as gone, so a relay that stopped leaves none
+// that holds.
+const Marker = ".relay-wakes"
+
+// MarkerRenew is how often a marker is renewed.
+const MarkerRenew = 20 * time.Second
+
+// mark renews the marker of every session folder the waker can wake, and takes it from the others.
+func (w *Waker) mark(agents []Agent, now time.Time) {
+	entries, err := os.ReadDir(w.opts.Root)
+	if err != nil {
+		return
+	}
+	present := map[string]bool{}
+	for _, entry := range entries {
+		session := entry.Name()
+		if !entry.IsDir() || session == "bin" || !validSession(session) {
+			continue
+		}
+		present[session] = true
+		marker := filepath.Join(w.opts.Root, session, Marker)
+		if _, found := match(agents, session); !found {
+			w.unmark(session)
+			continue
+		}
+		if last, ok := w.marked[session]; ok && now.Sub(last) < MarkerRenew {
+			continue
+		}
+		if err := os.WriteFile(marker, []byte("The Whistle relay types a line into this session's prompt when mail arrives.\n"), 0o600); err != nil {
+			continue
+		}
+		_ = os.Chtimes(marker, now, now)
+		w.marked[session] = now
+	}
+	for session := range w.marked {
+		if !present[session] {
+			delete(w.marked, session)
+		}
+	}
+}
+
+func (w *Waker) unmark(session string) {
+	if _, ok := w.marked[session]; !ok {
+		// One left by an earlier run of the relay goes too.
+		if _, err := os.Stat(filepath.Join(w.opts.Root, session, Marker)); err != nil {
+			return
+		}
+	}
+	_ = os.Remove(filepath.Join(w.opts.Root, session, Marker))
+	delete(w.marked, session)
+}
+
+func (w *Waker) unmarkAll() {
+	for session := range w.marked {
+		_ = os.Remove(filepath.Join(w.opts.Root, session, Marker))
+	}
+	w.marked = map[string]time.Time{}
 }
 
 // Line is what the session is told: who wrote, and the one command that reads the mail.

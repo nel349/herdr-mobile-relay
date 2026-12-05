@@ -276,3 +276,69 @@ func TestAgyEmptyPromptAfterATurn(t *testing.T) {
 		t.Fatal("text typed after a turn was read as an empty prompt")
 	}
 }
+
+func markerAt(h *harness, session string) bool {
+	_, err := os.Stat(filepath.Join(h.root, session, Marker))
+	return err == nil
+}
+
+func folder(t *testing.T, h *harness, session string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(h.root, session, "inbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session the waker can wake carries the marker, so agent-mail's next does not listen for it
+// and take the mail first (4 Dec 2026: whistle-app-agy's own listener took a message within a
+// second, the waker found its inbox empty, and agy left the message unread mid-turn). A session
+// it cannot find by name, or finds twice, carries none: there, listening is the only way to hear.
+func TestTheMarkerShowsWhichSessionsTheWakerWakes(t *testing.T) {
+	h := newHarness(t)
+	for _, session := range []string{"whistle-app-agy", "whistle", "twice"} {
+		folder(t, h, session)
+	}
+	h.agents = []Agent{
+		{PaneID: "w1:p1X", Kind: "agy", Name: "whistle-app-agy", Status: "working"},
+		{PaneID: "w1:p1", Kind: "claude", Name: "whistle-app", Status: "idle"},
+		{PaneID: "w2:p1", Kind: "claude", Name: "twice", Status: "idle"},
+		{PaneID: "w3:p1", Kind: "claude", Name: "twice", Status: "idle"},
+	}
+	h.waker.Tick(context.Background())
+	if !markerAt(h, "whistle-app-agy") {
+		t.Fatal("a session the waker can wake should carry the marker, even while it works")
+	}
+	if markerAt(h, "whistle") || markerAt(h, "twice") {
+		t.Fatal("a session the waker cannot find by one name should carry no marker")
+	}
+	// Closed: its marker goes, so it may listen again.
+	h.agents = h.agents[1:]
+	h.waker.Tick(context.Background())
+	if markerAt(h, "whistle-app-agy") {
+		t.Fatal("the marker should go once the session is gone")
+	}
+}
+
+// Turned off, or stopped, the waker leaves no marker that would stop a session from listening.
+func TestTheMarkerGoesWhenTheWakerStops(t *testing.T) {
+	h := newHarness(t)
+	folder(t, h, "dev")
+	h.agents = []Agent{{PaneID: "p", Kind: "claude", Name: "dev", Status: "idle"}}
+	h.waker.Tick(context.Background())
+	if !markerAt(h, "dev") {
+		t.Fatal("should be marked")
+	}
+	h.off = true
+	h.waker.Tick(context.Background())
+	if markerAt(h, "dev") {
+		t.Fatal("turned off, the marker should go")
+	}
+	h.off = false
+	h.waker.Tick(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.waker.Run(ctx)
+	if markerAt(h, "dev") {
+		t.Fatal("stopped, the marker should go")
+	}
+}
