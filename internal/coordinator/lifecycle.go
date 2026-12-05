@@ -138,6 +138,10 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 		return StartResult{PaneID: existing.PaneID, Name: request.Name, Cwd: request.Cwd, WorkspaceID: request.WorkspaceID, PromptNotReady: l.herdr.CapabilityStatus().OneStepLaunch && request.Prompt != ""}, nil
 	}
 
+	if l.nameInUse(ctx, request.Name) {
+		return StartResult{}, fmt.Errorf("a session named %q is already running; pick another name", request.Name)
+	}
+
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return StartResult{}, errors.New("agent start requires an absolute deadline")
@@ -416,6 +420,24 @@ func remainingTimeoutMS(ctx context.Context) int {
 		return 0
 	}
 	return int(min(remaining, agentStartProcessTimeoutMS))
+}
+
+// nameInUse answers whether another session already runs under this name. Herdr keeps names
+// unique: a second agent started under a taken one runs, but Herdr does not register it, so the
+// phone would never see it while the start said it worked. The same name in the same folder is
+// the phone asking again for a start it already made, which reconcileExisting answers first.
+// When Herdr cannot be asked, the start goes on, as before.
+func (l *Lifecycle) nameInUse(ctx context.Context, name string) bool {
+	inventory, err := l.herdr.GetInventory(ctx)
+	if err != nil || inventory == nil {
+		return false
+	}
+	for _, pane := range inventory.Panes {
+		if pane.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Lifecycle) reconcileExisting(ctx context.Context, profileID string, request StartRequest) profiles.PaneIdentity {

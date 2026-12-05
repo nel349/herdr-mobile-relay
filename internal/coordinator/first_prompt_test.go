@@ -3,7 +3,9 @@ package coordinator
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -183,5 +185,24 @@ func TestStartStoppedOnTheTrustQuestionIsStarted(t *testing.T) {
 		if (err == nil) != c.started {
 			t.Fatalf("%s: startInTarget error = %v, want started %v", c.name, err, c.started)
 		}
+	}
+}
+
+// A name already in use, by a session in another folder, is refused before anything is opened:
+// Herdr would run the second agent without registering it, and the phone would never see it.
+func TestStartRefusesANameAlreadyInUse(t *testing.T) {
+	backend := &recordingBackend{pane: herdr.Pane{ID: "w12:p1", Name: "typed-probe", Agent: "claude", Cwd: filepath.Join(t.TempDir(), "elsewhere")}}
+	lifecycle := &Lifecycle{herdr: backend, waitForRetry: func(context.Context, time.Duration) bool { return false }}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := lifecycle.Start(ctx, profiles.Profile{ID: "claude", Kind: "claude"}, StartRequest{Name: "typed-probe", Cwd: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), `a session named "typed-probe" is already running`) {
+		t.Fatalf("Start error = %v, want the name refused", err)
+	}
+	if backend.launchEffects.Load() != 0 {
+		t.Fatal("a session was opened for a name in use")
+	}
+	if !lifecycle.nameInUse(ctx, "typed-probe") || lifecycle.nameInUse(ctx, "other") {
+		t.Fatal("nameInUse answered wrong")
 	}
 }
