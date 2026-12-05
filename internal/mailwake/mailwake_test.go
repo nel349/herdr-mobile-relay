@@ -456,6 +456,24 @@ func TestTwoRelaysKeepTheirOwnMarkers(t *testing.T) {
 	if Wakes(h.root, "../dev", time.Now()) || Wakes(h.root, "nobody", time.Now()) {
 		t.Fatal("no marker, or no valid name, is no wake")
 	}
+	// The other relay finds dev for a while, then loses it: it takes back its own marker only.
+	var others []Agent
+	another := New(Options{Root: h.root, Instance: "paired/two", Agents: func() []Agent { return others },
+		Screen: func(context.Context, string) (string, error) { return "", errors.New("none") },
+		Type:   func(context.Context, string, string, string) error { return nil }})
+	others = []Agent{{PaneID: "q", Kind: "claude", Name: "dev", Status: "idle"}}
+	another.Tick(context.Background())
+	if _, err := os.Stat(filepath.Join(h.root, "dev", Marker+"-paired_two")); err != nil {
+		t.Fatal("the other relay should mark dev while it finds it")
+	}
+	others = nil
+	another.Tick(context.Background())
+	if _, err := os.Stat(filepath.Join(h.root, "dev", Marker+"-paired_two")); err == nil {
+		t.Fatal("the other relay should take back its marker once it loses dev")
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "dev", Marker+"-main")); err != nil {
+		t.Fatal("a relay that loses a session must leave the marker of the relay that still wakes it")
+	}
 }
 
 // A new session under the name (the old one closed, another started) is told afresh, not as the

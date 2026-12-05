@@ -282,7 +282,7 @@ func TestTheSenderHearsWhetherASessionIsTold(t *testing.T) {
 		return body
 	}
 	rec := f.post(owner, message("dev", "b@m", "s", "hello"))
-	if body := said(rec); rec.Code != http.StatusCreated || body["told"] != true || !strings.Contains(body["message"].(string), "told") {
+	if body := said(rec); rec.Code != http.StatusCreated || body["told"] != true || body["message"] != "delivered to dev; it is told as soon as it waits at an empty prompt" {
 		t.Fatalf("a session the relay wakes: %d %v", rec.Code, body)
 	}
 	rec = f.post(owner, message("late", "b@m", "s", "hello"))
