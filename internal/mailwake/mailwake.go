@@ -199,12 +199,16 @@ var (
 	// placeholder: "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)".
 	agyInput       = regexp.MustCompile(`(?m)^>(?:[ \t]+(?P<text>.*?))?[ \t]*$`)
 	agyPlaceholder = regexp.MustCompile(`^[A-Z][A-Za-z]* mode: .*\(shift\+tab to cycle\)$`)
+	faint          = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
 	ansi           = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)`)
 )
 
 // PromptEmpty answers whether the session's prompt holds nothing typed, read from its screen.
 // For an agent whose prompt it does not know, it answers false: then nothing is typed.
 func PromptEmpty(screen, kind string) bool {
+	// A suggestion the agent offers in the empty prompt (Claude Code's "yes, send the reply") is
+	// drawn faint; text the person typed never is.
+	screen = faint.ReplaceAllString(screen, "")
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "agy", "antigravity-cli", "antigravity":
 		lines := agyInput.FindAllStringSubmatch(ansi.ReplaceAllString(screen, ""), -1)

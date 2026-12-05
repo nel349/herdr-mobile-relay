@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.5] - 2026-12-04
+
+### Fixed
+
+- The agent-mail wake read the reply Claude Code suggests in its empty prompt ("yes, send the reply", drawn faint) as text the person typed, so it stopped telling that session about mail after its first turn. Faint text in the prompt no longer counts as typed.
+
 ## [0.25.8-rc.4] - 2026-12-04
 
 ### Added

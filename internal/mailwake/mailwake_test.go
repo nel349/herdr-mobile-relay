@@ -240,3 +240,16 @@ func TestOnlyMessagesCountAndOddSendersAreNotTyped(t *testing.T) {
 		t.Fatalf("typed = %+v", h.typed)
 	}
 }
+
+// Claude Code 2.x after a turn: its suggested reply sits faint in the empty prompt, recorded
+// from a live session on 4 Dec 2026.
+func TestASuggestionInTheEmptyPromptIsNotTypedText(t *testing.T) {
+	suggested := "────\r\n❯ \x1b[0m\x1b[2myes, send the reply\x1b[0m\r\n────\r\n  context 13% of 1M\r\n"
+	if !PromptEmpty(suggested, "claude") {
+		t.Fatal("a faint suggestion was read as typed text")
+	}
+	typed := "────\r\n❯ \x1b[0myes, send the reply\x1b[0m\r\n────\r\n  context 13% of 1M\r\n"
+	if PromptEmpty(typed, "claude") {
+		t.Fatal("typed text was read as an empty prompt")
+	}
+}
