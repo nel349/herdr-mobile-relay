@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.6] - 2026-12-04
+
+### Fixed
+
+- The agent-mail wake never told an Antigravity CLI session about mail after its first turn: agy's empty prompt is then a bare ">", and the line's carriage return kept it from being read as empty. Carriage returns no longer count.
+
 ## [0.25.8-rc.5] - 2026-12-04
 
 ### Fixed
