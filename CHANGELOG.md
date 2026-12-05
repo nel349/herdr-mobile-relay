@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.8] - 2026-12-04
+
+### Fixed
+
+- A start refused because the name is in use reached the phone as "Command failed". It now says "A session named “…” is already running. Pick another name", with the code name_in_use, and that nothing was started.
+
 ## [0.25.8-rc.7] - 2026-12-04
 
 ### Fixed
