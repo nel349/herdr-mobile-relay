@@ -259,3 +259,42 @@ func TestOnlyPostIsServed(t *testing.T) {
 		t.Fatalf("GET: status = %d, want 405", rec.Code)
 	}
 }
+
+// The sender hears whether a session here is told about the mail, so mail addressed to a name no
+// session has is never left unsaid (4 Dec 2026: mail to "whistle" sat unread, its sender none the
+// wiser). The answer waits a moment for the waker to mark a session whose folder is new.
+func TestTheSenderHearsWhetherASessionIsTold(t *testing.T) {
+	f := newFixture(t)
+	marked := map[string]bool{"dev": true}
+	asked := 0
+	f.handler.opts.Wakes = func(session string) bool {
+		asked++
+		if session == "late" && asked > 2 {
+			return true
+		}
+		return marked[session]
+	}
+	said := func(rec *httptest.ResponseRecorder) map[string]any {
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	rec := f.post(owner, message("dev", "b@m", "s", "hello"))
+	if body := said(rec); rec.Code != http.StatusCreated || body["told"] != true || !strings.Contains(body["message"].(string), "told") {
+		t.Fatalf("a session the relay wakes: %d %v", rec.Code, body)
+	}
+	rec = f.post(owner, message("late", "b@m", "s", "hello"))
+	if body := said(rec); body["told"] != true {
+		t.Fatalf("a session marked a moment after delivery should count as told: %v", body)
+	}
+	rec = f.post(owner, message("nobody", "b@m", "s", "hello"))
+	body := said(rec)
+	if rec.Code != http.StatusCreated || body["told"] != false || !strings.Contains(body["message"].(string), "no session on this computer has that name") {
+		t.Fatalf("mail to a name no session has should still be delivered, and the sender told: %d %v", rec.Code, body)
+	}
+	if len(f.inbox("nobody")) != 1 {
+		t.Fatal("it should still be in the inbox")
+	}
+}

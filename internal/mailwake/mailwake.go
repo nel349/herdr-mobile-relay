@@ -37,7 +37,10 @@ type Agent struct {
 	// Kind is the agent program: claude, agy, antigravity-cli, codex…
 	Kind string
 	// Name is the name the phone shows for the session.
-	Name   string
+	Name string
+	// Also are the session's other names: its name in Herdr and the title the agent gave its
+	// conversation. Mail addressed to any of them reaches it, as long as no other session has it.
+	Also   []string
 	Status string
 }
 
@@ -52,14 +55,36 @@ type Options struct {
 	// Screen reads what a session's terminal shows.
 	Screen func(ctx context.Context, paneID string) (string, error)
 	// Type submits a line to a session, as the phone sends a message.
-	Type   func(ctx context.Context, paneID, requestID, text string) error
+	Type func(ctx context.Context, paneID, requestID, text string) error
+	// Instance names this relay, so two relays on one computer keep markers of their own.
+	Instance string
+	// Now is the clock; time.Now when nil.
+	Now    func() time.Time
 	Logger *slog.Logger
+}
+
+// MaxTells is how often a session is told about the same mail: once, and again if it finished a
+// turn or sat idle for RetellAfter without reading it.
+const MaxTells = 3
+
+// RetellAfter is how long a session told about mail may sit idle at an empty prompt with the
+// mail unread before it is told again: the line did not start a turn.
+const RetellAfter = time.Minute
+
+// telling is what a session was told about its newest message.
+type telling struct {
+	newest string
+	count  int
+	at     time.Time
+	// worked records that the session worked after it was told: if the mail is still unread once
+	// it is idle again, the line did not make it read the mail.
+	worked bool
 }
 
 // Waker remembers, per session, the newest message it has told that session about.
 type Waker struct {
 	opts Options
-	told map[string]string
+	told map[string]*telling
 	// marked holds the sessions whose inbox carries the Marker, with when it was last renewed.
 	marked map[string]time.Time
 	// unmatched remembers inboxes already logged as having no single session to tell, so the
@@ -71,7 +96,10 @@ func New(opts Options) *Waker {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Waker{opts: opts, told: map[string]string{}, unmatched: map[string]string{}, marked: map[string]time.Time{}}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Waker{opts: opts, told: map[string]*telling{}, unmatched: map[string]string{}, marked: map[string]time.Time{}}
 }
 
 // Run looks at the inboxes every few seconds until ctx ends.
@@ -99,7 +127,8 @@ func (w *Waker) Tick(ctx context.Context) {
 		return
 	}
 	agents := w.opts.Agents()
-	w.mark(agents, time.Now())
+	now := w.opts.Now()
+	w.mark(agents, now)
 	inboxes := w.inboxes()
 	for session := range w.told {
 		if _, ok := inboxes[session]; !ok {
@@ -110,8 +139,9 @@ func (w *Waker) Tick(ctx context.Context) {
 		return
 	}
 	for session, newest := range inboxes {
-		if w.told[session] == newest {
-			continue
+		told := w.told[session]
+		if told != nil && told.newest != newest {
+			told = nil
 		}
 		agent, found := match(agents, session)
 		if !found {
@@ -123,20 +153,45 @@ func (w *Waker) Tick(ctx context.Context) {
 		}
 		delete(w.unmatched, session)
 		if !idle(agent.Status) {
+			if told != nil {
+				told.worked = true
+			}
 			continue
+		}
+		if told != nil {
+			if told.count >= MaxTells {
+				continue
+			}
+			if !told.worked && now.Sub(told.at) < RetellAfter {
+				continue
+			}
 		}
 		screen, err := w.opts.Screen(ctx, agent.PaneID)
 		if err != nil || !PromptEmpty(screen, agent.Kind) {
 			continue
 		}
+		count := 1
+		if told != nil {
+			count = told.count + 1
+		}
 		from := sender(filepath.Join(w.opts.Root, session, "inbox", newest))
 		text := Line(session, from)
-		if err := w.opts.Type(ctx, agent.PaneID, "mail-wake-"+session+"-"+newest, text); err != nil {
+		// A request of its own each time: the relay answers a request it has seen with the first
+		// result, without typing again.
+		request := fmt.Sprintf("mail-wake-%s-%s-%d", session, newest, count)
+		if err := w.opts.Type(ctx, agent.PaneID, request, text); err != nil {
 			w.opts.Logger.Warn("could not tell a session about its agent-mail; trying again when it is idle", "session", session, "pane_id", agent.PaneID, "error", err)
 			continue
 		}
-		w.told[session] = newest
-		w.opts.Logger.Info("told a session about its agent-mail", "session", session, "pane_id", agent.PaneID, "from", from)
+		w.told[session] = &telling{newest: newest, count: count, at: now}
+		if count == 1 {
+			w.opts.Logger.Info("told a session about its agent-mail", "session", session, "pane_id", agent.PaneID, "from", from)
+		} else {
+			w.opts.Logger.Warn("told a session again about agent-mail it has not read", "session", session, "pane_id", agent.PaneID, "from", from, "times", count)
+		}
+		if count == MaxTells {
+			w.opts.Logger.Warn("a session was told about its agent-mail as often as the relay tells; the mail waits in its inbox", "session", session, "pane_id", agent.PaneID)
+		}
 	}
 }
 
@@ -153,6 +208,36 @@ const Marker = ".relay-wakes"
 // MarkerRenew is how often a marker is renewed.
 const MarkerRenew = 20 * time.Second
 
+// MarkerFresh is how old a marker may be and still count: three renewals missed.
+const MarkerFresh = time.Minute
+
+// markerName is this relay's marker: Marker, followed by its instance when it has one, so that
+// two relays on one computer, each with sessions of its own, never take each other's.
+func (w *Waker) markerName() string {
+	instance := markerSafe.ReplaceAllString(w.opts.Instance, "_")
+	if instance == "" {
+		return Marker
+	}
+	return Marker + "-" + instance
+}
+
+var markerSafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+
+// Wakes answers whether a relay on this computer wakes the session: one of their markers in its
+// mail folder is fresh.
+func Wakes(root, session string, now time.Time) bool {
+	if !validSession(session) {
+		return false
+	}
+	markers, _ := filepath.Glob(filepath.Join(root, session, Marker+"*"))
+	for _, marker := range markers {
+		if info, err := os.Stat(marker); err == nil && now.Sub(info.ModTime()) < MarkerFresh {
+			return true
+		}
+	}
+	return false
+}
+
 // mark renews the marker of every session folder the waker can wake, and takes it from the others.
 func (w *Waker) mark(agents []Agent, now time.Time) {
 	entries, err := os.ReadDir(w.opts.Root)
@@ -166,7 +251,7 @@ func (w *Waker) mark(agents []Agent, now time.Time) {
 			continue
 		}
 		present[session] = true
-		marker := filepath.Join(w.opts.Root, session, Marker)
+		marker := filepath.Join(w.opts.Root, session, w.markerName())
 		if _, found := match(agents, session); !found {
 			w.unmark(session)
 			continue
@@ -190,17 +275,17 @@ func (w *Waker) mark(agents []Agent, now time.Time) {
 func (w *Waker) unmark(session string) {
 	if _, ok := w.marked[session]; !ok {
 		// One left by an earlier run of the relay goes too.
-		if _, err := os.Stat(filepath.Join(w.opts.Root, session, Marker)); err != nil {
+		if _, err := os.Stat(filepath.Join(w.opts.Root, session, w.markerName())); err != nil {
 			return
 		}
 	}
-	_ = os.Remove(filepath.Join(w.opts.Root, session, Marker))
+	_ = os.Remove(filepath.Join(w.opts.Root, session, w.markerName()))
 	delete(w.marked, session)
 }
 
 func (w *Waker) unmarkAll() {
 	for session := range w.marked {
-		_ = os.Remove(filepath.Join(w.opts.Root, session, Marker))
+		_ = os.Remove(filepath.Join(w.opts.Root, session, w.markerName()))
 	}
 	w.marked = map[string]time.Time{}
 }
@@ -246,18 +331,28 @@ func (w *Waker) inboxes() map[string]string {
 	return found
 }
 
-// match finds the one session the phone shows under this name. None, or more than one, and
-// nobody is told: the mail must not reach the wrong session.
+// match finds the one session with this name: the one the phone shows, or one of its others. None,
+// or more than one, and nobody is told: the mail must not reach the wrong session.
 func match(agents []Agent, session string) (Agent, bool) {
 	var hit Agent
 	count := 0
 	for _, agent := range agents {
-		if strings.EqualFold(strings.TrimSpace(agent.Name), session) {
+		if answersTo(agent, session) {
 			hit = agent
 			count++
 		}
 	}
 	return hit, count == 1
+}
+
+// answersTo answers whether a session has the name, as the phone shows it or as one of its others.
+func answersTo(agent Agent, name string) bool {
+	for _, candidate := range append([]string{agent.Name}, agent.Also...) {
+		if strings.EqualFold(strings.TrimSpace(candidate), name) {
+			return true
+		}
+	}
+	return false
 }
 
 func idle(status string) bool {

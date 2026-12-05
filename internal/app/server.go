@@ -3807,7 +3807,8 @@ func (s *Server) storePhoneAppOrigin(raw string) error {
 func (s *Server) mailWaker() *mailwake.Waker {
 	mail := agentmail.DefaultOptions(nil, s.logger)
 	return mailwake.New(mailwake.Options{
-		Root: mail.Root,
+		Root:     mail.Root,
+		Instance: s.cfg.InstanceID,
 		Off: func() bool {
 			_, err := os.Stat(mail.OffFlag)
 			return err == nil
@@ -3815,7 +3816,12 @@ func (s *Server) mailWaker() *mailwake.Waker {
 		Agents: func() []mailwake.Agent {
 			var agents []mailwake.Agent
 			for _, agent := range s.state.Snapshot() {
-				agents = append(agents, mailwake.Agent{PaneID: agent.PaneID, Kind: agent.Agent, Name: shownName(agent), Status: agent.Status})
+				// A terminal with no agent in it (a shell) reads no mail.
+				if strings.TrimSpace(agent.Agent) == "" {
+					continue
+				}
+				agents = append(agents, mailwake.Agent{PaneID: agent.PaneID, Kind: agent.Agent, Name: shownName(agent),
+					Also: []string{agent.Name, agent.TabLabel, agent.SessionName}, Status: agent.Status})
 			}
 			return agents
 		},

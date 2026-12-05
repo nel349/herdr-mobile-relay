@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const claudeIdle = "  ✔ Update installed · /restart to apply\n" +
@@ -36,6 +37,7 @@ type harness struct {
 	typed   []typed
 	refuse  error
 	off     bool
+	clock   time.Time
 	waker   *Waker
 }
 
@@ -62,6 +64,12 @@ func newHarness(t *testing.T) *harness {
 			}
 			h.typed = append(h.typed, typed{pane, request, text})
 			return nil
+		},
+		Now: func() time.Time {
+			if h.clock.IsZero() {
+				return time.Now()
+			}
+			return h.clock
 		},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -340,5 +348,112 @@ func TestTheMarkerGoesWhenTheWakerStops(t *testing.T) {
 	h.waker.Run(ctx)
 	if markerAt(h, "dev") {
 		t.Fatal("stopped, the marker should go")
+	}
+}
+
+// The session's tab name is what the phone shows, but a session may know itself by its name in
+// Herdr or by its conversation's title: mail addressed to any of them reaches it, and a shell
+// (no agent) never answers to a name.
+func TestMailReachesASessionByAnyOfItsNames(t *testing.T) {
+	h := newHarness(t)
+	h.agents = []Agent{
+		{PaneID: "w1:p1Z", Kind: "claude", Name: "whistle-app", Also: []string{"", "whistle-app", "Session status check"}, Status: "idle"},
+		{PaneID: "w1:p1X", Kind: "agy", Name: "whistle-app-agy", Also: []string{"herdr-name", "whistle-app-agy", ""}, Status: "idle"},
+	}
+	h.screens["w1:p1Z"] = claudeIdle
+	h.screens["w1:p1X"] = agyIdle(t)
+	h.mail(t, "herdr-name", "2026-12-05T000000Z-a-from-x.md", "x")
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 1 || h.typed[0].pane != "w1:p1X" {
+		t.Fatalf("mail to a session's name in Herdr should reach it: %+v", h.typed)
+	}
+	// A name two sessions answer to reaches neither.
+	h.agents[1].Also = []string{"whistle-app"}
+	h.mail(t, "whistle-app", "2026-12-05T000001Z-b-from-x.md", "x")
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 1 {
+		t.Fatalf("a name two sessions answer to should reach neither: %+v", h.typed)
+	}
+}
+
+// A session that was told and did not read its mail is told again: once it has worked and is
+// idle again (the line started a turn that did something else), or after a minute idle (the line
+// started nothing). Three tells at most, each a request of its own.
+func TestASessionThatDidNotReadItsMailIsToldAgain(t *testing.T) {
+	h := newHarness(t)
+	h.clock = time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC)
+	h.agents = []Agent{{PaneID: "p", Kind: "claude", Name: "dev", Status: "idle"}}
+	h.screens["p"] = claudeIdle
+	h.mail(t, "dev", "2026-12-05T030000Z-a-from-x.md", "x")
+	h.waker.Tick(context.Background())
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 1 {
+		t.Fatalf("told once at first: %d", len(h.typed))
+	}
+	// It works on the line, and stops without reading.
+	h.agents[0].Status = "working"
+	h.waker.Tick(context.Background())
+	h.agents[0].Status = "idle"
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 2 {
+		t.Fatalf("told again after a turn that left the mail unread: %d", len(h.typed))
+	}
+	// Idle, the line starting nothing: told again only after a minute.
+	h.clock = h.clock.Add(30 * time.Second)
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 2 {
+		t.Fatalf("told again too soon: %d", len(h.typed))
+	}
+	h.clock = h.clock.Add(31 * time.Second)
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 3 {
+		t.Fatalf("told again after a minute idle: %d", len(h.typed))
+	}
+	// Three times at most.
+	h.clock = h.clock.Add(time.Hour)
+	h.waker.Tick(context.Background())
+	if len(h.typed) != MaxTells {
+		t.Fatalf("told more than %d times: %d", MaxTells, len(h.typed))
+	}
+	seen := map[string]bool{}
+	for _, line := range h.typed {
+		if seen[line.request] {
+			t.Fatalf("a request named twice is answered without typing: %s", line.request)
+		}
+		seen[line.request] = true
+	}
+	// New mail is told afresh.
+	h.mail(t, "dev", "2026-12-05T040000Z-b-from-x.md", "x")
+	h.waker.Tick(context.Background())
+	if len(h.typed) != MaxTells+1 {
+		t.Fatalf("new mail should be told: %d", len(h.typed))
+	}
+}
+
+// Two relays on one computer (one per paired Herdr session) keep markers of their own: one that
+// cannot find a session leaves the other's marker alone. Wakes sees either, while fresh.
+func TestTwoRelaysKeepTheirOwnMarkers(t *testing.T) {
+	h := newHarness(t)
+	folder(t, h, "dev")
+	h.agents = []Agent{{PaneID: "p", Kind: "claude", Name: "dev", Status: "idle"}}
+	mine := New(Options{Root: h.root, Instance: "main", Agents: func() []Agent { return h.agents },
+		Screen: func(context.Context, string) (string, error) { return "", errors.New("none") },
+		Type:   func(context.Context, string, string, string) error { return nil }})
+	other := New(Options{Root: h.root, Instance: "paired/one", Agents: func() []Agent { return nil },
+		Screen: func(context.Context, string) (string, error) { return "", errors.New("none") },
+		Type:   func(context.Context, string, string, string) error { return nil }})
+	mine.Tick(context.Background())
+	other.Tick(context.Background())
+	if _, err := os.Stat(filepath.Join(h.root, "dev", Marker+"-main")); err != nil {
+		t.Fatal("the relay that wakes dev should keep its marker when another relay cannot find dev")
+	}
+	if !Wakes(h.root, "dev", time.Now()) {
+		t.Fatal("Wakes should see a fresh marker")
+	}
+	if Wakes(h.root, "dev", time.Now().Add(2*MarkerFresh)) {
+		t.Fatal("a marker not renewed should not count")
+	}
+	if Wakes(h.root, "../dev", time.Now()) || Wakes(h.root, "nobody", time.Now()) {
+		t.Fatal("no marker, or no valid name, is no wake")
 	}
 }

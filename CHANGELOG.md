@@ -5,6 +5,18 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.10] - 2026-12-04
+
+### Fixed
+
+- Mail reaches a session by any of its names: the one the phone shows (its tab), its name in Herdr, or its conversation's title, as long as no other session has it. A terminal with no agent in it never answers to a name.
+- A session told about mail that it did not read (it finished a turn, or sat idle for a minute, with the mail still waiting) is told again, three times at most.
+- Two relays on one computer keep wake markers of their own (`.relay-wakes-<instance>`), so one that cannot find a session no longer takes away the marker of the one that wakes it.
+
+### Added
+
+- Mail from another computer is answered with whether a session there is told (`told`), so mail addressed to a name no session has is never left unsaid.
+
 ## [0.25.8-rc.9] - 2026-12-04
 
 ### Fixed

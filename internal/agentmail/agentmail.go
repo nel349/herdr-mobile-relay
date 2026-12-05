@@ -13,6 +13,7 @@
 package agentmail
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +28,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/0cv/herdr-mobile-relay/internal/mailwake"
 )
 
 const (
@@ -53,9 +56,16 @@ type Options struct {
 	OffFlag string
 	// OwnerLogin reports the Tailscale login that owns this computer.
 	OwnerLogin func() (string, error)
-	Now        func() time.Time
-	Logger     *slog.Logger
+	// Wakes answers whether a relay here tells the session about its mail (mailwake.Wakes). The
+	// sender hears the answer, so mail no session will be told about is never left unsaid.
+	Wakes  func(session string) bool
+	Now    func() time.Time
+	Logger *slog.Logger
 }
+
+// toldWithin is how long delivery waits for the waker to mark a session it has not marked yet:
+// the waker looks every two seconds.
+const toldWithin = 3 * time.Second
 
 // DefaultOptions follows the agent-mail scripts: AGENT_MAIL_HOME or ~/.agent-mail, and the
 // switch under XDG_CONFIG_HOME or ~/.config.
@@ -73,6 +83,7 @@ func DefaultOptions(ownerLogin func() (string, error), logger *slog.Logger) Opti
 		Root:       root,
 		OffFlag:    filepath.Join(config, "whistle", "agent-mail-off"),
 		OwnerLogin: ownerLogin,
+		Wakes:      func(session string) bool { return mailwake.Wakes(root, session, time.Now()) },
 		Now:        time.Now,
 		Logger:     logger,
 	}
@@ -188,7 +199,42 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.opts.Logger.Info("agent-mail delivered", "to", msg.To, "from", msg.From, "file", filepath.Base(path))
-	reply(w, http.StatusCreated, "delivered to "+msg.To)
+	if h.opts.Wakes == nil {
+		reply(w, http.StatusCreated, "delivered to "+msg.To)
+		return
+	}
+	told := h.told(r.Context(), msg.To)
+	if !told {
+		h.opts.Logger.Info("agent-mail delivered to a session no relay here tells; the sender is told so", "to", msg.To)
+	}
+	replyWith(w, http.StatusCreated, deliveredSays(msg.To, told), map[string]any{"told": told})
+}
+
+// told waits a moment for a relay here to mark the session, as it does for a mail folder that
+// is new, and answers whether one did.
+func (h *Handler) told(ctx context.Context, session string) bool {
+	deadline := time.Now().Add(toldWithin)
+	for {
+		if h.opts.Wakes(session) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return h.opts.Wakes(session)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// deliveredSays is what the sender reads.
+func deliveredSays(to string, told bool) string {
+	if told {
+		return "delivered to " + to + "; it is told as soon as it waits at an empty prompt"
+	}
+	return "delivered to " + to + ", but no session on this computer has that name (the name its tab shows in Herdr and the Whistle app), so none is told; it is read only if a session called " + to + " checks its mail"
 }
 
 func (h *Handler) ownerLogin(refresh bool) (string, error) {
@@ -300,8 +346,16 @@ func (h *Handler) deliver(msg Message, sender string) (string, error) {
 }
 
 func reply(w http.ResponseWriter, code int, message string) {
+	replyWith(w, code, message, nil)
+}
+
+func replyWith(w http.ResponseWriter, code int, message string, extra map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": code < 300, "message": message})
+	body := map[string]any{"ok": code < 300, "message": message}
+	for key, value := range extra {
+		body[key] = value
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
