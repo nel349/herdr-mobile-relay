@@ -404,6 +404,14 @@ func TestNewerSnapshotRetiresTheOneItReplaces(t *testing.T) {
 		t.Fatal("the first older page has no cursor to keep")
 	}
 	for round := 1; round <= 8; round++ {
+		// Renewed each round from the newest snapshot: on Linux they grow as the conversation
+		// does (64 KiB, then 128 KiB), so a quota fitted to the first one alone ran out on the
+		// second round there (CI red from 3 Dec 2026), while on macOS all are 256 KiB.
+		if newest := snapshotFiles(t, cache); len(newest) == 1 {
+			if info, err := os.Stat(newest[0]); err == nil {
+				browser.options.AggregateQuota = info.Size()*3 + info.Size()/2
+			}
+		}
 		if err := appendRows(path, growthConversationRows(40+round*6, 6)...); err != nil {
 			t.Fatal(err)
 		}

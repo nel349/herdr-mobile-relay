@@ -234,7 +234,7 @@ func deliveredSays(to string, told bool) string {
 	if told {
 		return "delivered to " + to + "; it is told as soon as it waits at an empty prompt"
 	}
-	return "delivered to " + to + ", but no session on this computer has that name (the name its tab shows in Herdr and the Whistle app), so none is told; it is read only if a session called " + to + " checks its mail"
+	return "delivered to " + to + ", but no single session on this computer has that name (none has it, or more than one does; it is the name a tab shows in Herdr and the Whistle app), so none is told; it is read only if a session called " + to + " checks its mail"
 }
 
 func (h *Handler) ownerLogin(refresh bool) (string, error) {

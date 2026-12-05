@@ -457,3 +457,26 @@ func TestTwoRelaysKeepTheirOwnMarkers(t *testing.T) {
 		t.Fatal("no marker, or no valid name, is no wake")
 	}
 }
+
+// A new session under the name (the old one closed, another started) is told afresh, not as the
+// old one's next tell: found live on 4 Dec 2026, when a restarted session got the last tell.
+func TestANewSessionUnderTheNameIsToldAfresh(t *testing.T) {
+	h := newHarness(t)
+	h.clock = time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC)
+	h.agents = []Agent{{PaneID: "old", Kind: "claude", Name: "dev", Status: "idle"}}
+	h.screens["old"] = claudeIdle
+	h.screens["new"] = claudeIdle
+	h.mail(t, "dev", "2026-12-05T030000Z-a-from-x.md", "x")
+	for i := 0; i < MaxTells; i++ {
+		h.waker.Tick(context.Background())
+		h.clock = h.clock.Add(2 * RetellAfter)
+	}
+	if len(h.typed) != MaxTells {
+		t.Fatalf("the old session should be told %d times: %d", MaxTells, len(h.typed))
+	}
+	h.agents = []Agent{{PaneID: "new", Kind: "claude", Name: "dev", Status: "idle"}}
+	h.waker.Tick(context.Background())
+	if len(h.typed) != MaxTells+1 || h.typed[MaxTells].pane != "new" || !strings.HasSuffix(h.typed[MaxTells].request, "-1") {
+		t.Fatalf("a new session under the name should be told afresh: %+v", h.typed)
+	}
+}

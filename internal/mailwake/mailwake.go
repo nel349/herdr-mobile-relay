@@ -73,6 +73,8 @@ const RetellAfter = time.Minute
 
 // telling is what a session was told about its newest message.
 type telling struct {
+	// pane is the session told: another session under the name starts afresh.
+	pane   string
 	newest string
 	count  int
 	at     time.Time
@@ -152,6 +154,9 @@ func (w *Waker) Tick(ctx context.Context) {
 			continue
 		}
 		delete(w.unmatched, session)
+		if told != nil && told.pane != agent.PaneID {
+			told = nil
+		}
 		if !idle(agent.Status) {
 			if told != nil {
 				told.worked = true
@@ -183,7 +188,7 @@ func (w *Waker) Tick(ctx context.Context) {
 			w.opts.Logger.Warn("could not tell a session about its agent-mail; trying again when it is idle", "session", session, "pane_id", agent.PaneID, "error", err)
 			continue
 		}
-		w.told[session] = &telling{newest: newest, count: count, at: now}
+		w.told[session] = &telling{pane: agent.PaneID, newest: newest, count: count, at: now}
 		if count == 1 {
 			w.opts.Logger.Info("told a session about its agent-mail", "session", session, "pane_id", agent.PaneID, "from", from)
 		} else {

@@ -291,7 +291,7 @@ func TestTheSenderHearsWhetherASessionIsTold(t *testing.T) {
 	}
 	rec = f.post(owner, message("nobody", "b@m", "s", "hello"))
 	body := said(rec)
-	if rec.Code != http.StatusCreated || body["told"] != false || !strings.Contains(body["message"].(string), "no session on this computer has that name") {
+	if rec.Code != http.StatusCreated || body["told"] != false || !strings.Contains(body["message"].(string), "no single session on this computer has that name") {
 		t.Fatalf("mail to a name no session has should still be delivered, and the sender told: %d %v", rec.Code, body)
 	}
 	if len(f.inbox("nobody")) != 1 {

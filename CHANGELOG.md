@@ -5,6 +5,14 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.11] - 2026-12-04
+
+### Fixed
+
+- A new session under a name (the old one closed, another started) is told about waiting mail afresh, not as the old one's next tell, which could be its last.
+- The sender of mail no session is told about hears that none has the name, or that more than one does.
+- TestNewerSnapshotRetiresTheOneItReplaces fitted its cache quota to the first snapshot only; on Linux snapshots grow (64 KiB, then 128 KiB), so CI failed there from 3 December. The quota now follows the newest snapshot each round.
+
 ## [0.25.8-rc.10] - 2026-12-04
 
 ### Fixed
