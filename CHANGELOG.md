@@ -5,6 +5,17 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.4] - 2026-12-04
+
+### Added
+
+- The relay finds questions Herdr did not flag. It used to read a session's question only once Herdr reported the session as waiting, so a prompt Herdr's rules missed (Antigravity CLI's "Run this command?" with its Reason and "tab Amend" lines, seen on another laptop) reached the phone as nothing. Every few seconds the relay now reads the screens of the sessions Herdr does not report as waiting, with the same reader, and one showing an approval or a question with choices is reported as waiting until the question goes, so its card, notification and answer follow the usual path.
+- The relay tells a session that agent-mail has arrived for it, so no session has to keep a watch running. When an inbox holds a message it has not told about, and the session the phone shows under that name waits at an empty prompt, it types one line there: who wrote, and the command that reads the mail. The message itself is never typed. It never types into a session that works, asks a question, holds unsent text, or whose prompt it cannot read, or when two sessions share the name; then the mail waits as before. Off with agent-mail.
+
+### Fixed
+
+- A test counted the relay's read of the pane, after a start Herdr refused as not ready, as a second dispatch.
+
 ## [0.25.8-rc.3] - 2026-12-04
 
 ### Fixed

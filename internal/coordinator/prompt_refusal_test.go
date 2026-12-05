@@ -71,7 +71,16 @@ func TestAgentNotReadyOutcomeDependsOnOperation(t *testing.T) {
 			if readErr != nil {
 				t.Fatalf("read Herdr invocations: %v", readErr)
 			}
-			if count := strings.Count(string(calls), "\n"); count != 1 {
+			// A start refused as not ready reads the pane once, to tell an agent stopped on the
+			// folder-trust question from one that failed; a read acts on nothing, so only the
+			// commands that act are counted.
+			dispatches := 0
+			for _, call := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
+				if !strings.HasPrefix(call, "pane read ") {
+					dispatches++
+				}
+			}
+			if dispatches != 1 {
 				t.Fatalf("Herdr invocations = %q, want one dispatch without fallback or retry", calls)
 			}
 		})

@@ -41,6 +41,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
 	"github.com/0cv/herdr-mobile-relay/internal/hermesprofiles"
 	"github.com/0cv/herdr-mobile-relay/internal/history"
+	"github.com/0cv/herdr-mobile-relay/internal/mailwake"
 	"github.com/0cv/herdr-mobile-relay/internal/noecho"
 	"github.com/0cv/herdr-mobile-relay/internal/panesize"
 	"github.com/0cv/herdr-mobile-relay/internal/piintegration"
@@ -129,6 +130,7 @@ type Server struct {
 	profiles         *profiles.Resolver
 	webH             *web.Handler
 	herdrC           backend.Backend
+	promptWatch      *promptWatch
 	// herdrStarter starts Herdr when the relay starts and when a session is
 	// started from the phone; nil for the core backend, which runs its own.
 	herdrStarter     *herdrstart.Starter
@@ -327,6 +329,7 @@ func New(cfg *config.Config, version, revision string, logger *slog.Logger) *Ser
 	initialInventory := state.InventorySnapshot()
 
 	return &Server{
+		promptWatch:         newPromptWatch(),
 		cfg:                 cfg,
 		version:             version,
 		revision:            revision,
@@ -1450,6 +1453,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 	s.poller.SetEnrich(func(ctx context.Context, agents []*coordinator.AgentState) {
+		s.promptWatch.apply(agents)
 		s.noteRecordTimes(agents)
 		s.enrichPiSessions(ctx, agents)
 		s.enrichRegistrySessions(ctx, agents)
@@ -1548,6 +1552,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	startBackground(func() { s.pruneUploads(ctx) })
 	startBackground(func() { s.writeSupportLoop(ctx) })
+	startBackground(func() { s.mailWaker().Run(ctx) })
+	startBackground(func() { s.promptWatchLoop(ctx) })
 	startBackground(func() { s.watchJobStates(ctx) })
 	startBackground(func() { s.updateCheckLoop(ctx) })
 	if s.hybrid != nil {
@@ -3794,6 +3800,56 @@ func (s *Server) storePhoneAppOrigin(raw string) error {
 		return err
 	}
 	return os.Rename(temp, path)
+}
+
+// mailWaker tells a session here that agent-mail has arrived for it, once it waits at an empty
+// prompt, through the same path as a message sent from the phone.
+func (s *Server) mailWaker() *mailwake.Waker {
+	mail := agentmail.DefaultOptions(nil, s.logger)
+	return mailwake.New(mailwake.Options{
+		Root: mail.Root,
+		Off: func() bool {
+			_, err := os.Stat(mail.OffFlag)
+			return err == nil
+		},
+		Agents: func() []mailwake.Agent {
+			var agents []mailwake.Agent
+			for _, agent := range s.state.Snapshot() {
+				agents = append(agents, mailwake.Agent{PaneID: agent.PaneID, Kind: agent.Agent, Name: shownName(agent), Status: agent.Status})
+			}
+			return agents
+		},
+		Screen: func(ctx context.Context, paneID string) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			read, err := s.herdrC.ReadPaneVisible(ctx, paneID, 80, "ansi")
+			return string(read.Content), err
+		},
+		Type: func(ctx context.Context, paneID, requestID, text string) error {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			result := s.dispatcher.Handle(ctx, map[string]any{"type": "submit_prompt", "pane_id": paneID, "request_id": requestID, "text": text})
+			if result == nil || !result.OK {
+				if result != nil && result.Error != "" {
+					return errors.New(result.Error)
+				}
+				return errors.New("the line was not sent")
+			}
+			return nil
+		},
+		Logger: s.logger,
+	})
+}
+
+// shownName is the name the phone shows for a session: its name, else its tab's label, its
+// agent session's name, or its project folder, as the app picks it.
+func shownName(agent *coordinator.AgentState) string {
+	for _, name := range []string{agent.Name, agent.TabLabel, agent.SessionName, agent.Project} {
+		if strings.TrimSpace(name) != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 func (s *Server) writeSupportLoop(ctx context.Context) {
