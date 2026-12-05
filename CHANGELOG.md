@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.7] - 2026-12-04
+
+### Fixed
+
+- Starting a session under a name another session already uses, in another folder, said it started, but Herdr ran the second agent without registering it, so the phone never saw it. The start is now refused before anything opens: "a session named … is already running; pick another name". The same name in the same folder is still the phone asking again for a start it already made, and answers with that session.
+
 ## [0.25.8-rc.6] - 2026-12-04
 
 ### Fixed
