@@ -61,6 +61,10 @@ type Config struct {
 	// origin changes each launch, so no enrolled credential can be presented again.
 	RearmBootstrap bool
 
+	// APNSGatewayURL is the optional stateless Whistle APNs gateway base URL
+	// (WHISTLE_APNS_GATEWAY) used to deliver native iOS push notifications.
+	APNSGatewayURL string
+
 	CacheDir   string
 	ConfigHome string
 	DataHome   string
@@ -85,6 +89,7 @@ func Load() (*Config, error) {
 		ForceRelayTransport: envBoolOr("HERDR_TRANSPORT_FORCE_RELAY", false),
 		PortMappingEnabled:  envBoolOr("HERDR_REACHABILITY_PORT_MAPPING", true),
 		RearmBootstrap:      envBoolOr("HERDR_RELAY_REARM_BOOTSTRAP", false),
+		APNSGatewayURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("WHISTLE_APNS_GATEWAY")), "/"),
 	}
 
 	logLevel, err := parseLogLevel(os.Getenv("HERDR_RELAY_LOG_LEVEL"))

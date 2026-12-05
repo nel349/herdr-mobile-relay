@@ -140,6 +140,8 @@ var actionCatalog = map[string]ActionMetadata{
 	"push_test_device":           mutateAction("push_test_device", false, true),
 	"push_unsubscribe":           mutateAction("push_unsubscribe", false, false),
 	"push_viewed_pane":           mutateAction("push_viewed_pane", false, false),
+	"register_apns_token":        mutateAction("register_apns_token", false, false),
+	"unregister_apns_token":      mutateAction("unregister_apns_token", false, false),
 	"qr_code":                    readAction("qr_code"),
 	"read_pane":                  readAction("read_pane"),
 	"refresh_agents":             readAction("refresh_agents"),
@@ -254,6 +256,12 @@ type Inbound struct {
 	ClientID             string          `json:"client_id,omitempty"`
 	ReplaceEndpoints     []string        `json:"replace_endpoints,omitempty"`
 	NotifyFinished       bool            `json:"notify_finished,omitempty"`
+	NotifyNeedsYou       *bool           `json:"notify_needs_you,omitempty"`
+	ShowSessionName      *bool           `json:"show_session_name,omitempty"`
+	Token                string          `json:"token,omitempty"`
+	Environment          string          `json:"environment,omitempty"`
+	BundleID             string          `json:"bundle_id,omitempty"`
+	CredentialID         string          `json:"credential_id,omitempty"`
 	Endpoints            []string        `json:"endpoints,omitempty"`
 	Origin               string          `json:"origin,omitempty"`
 	ExpectedOrigin       string          `json:"expected_origin,omitempty"`

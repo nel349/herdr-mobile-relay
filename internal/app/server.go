@@ -116,6 +116,7 @@ type Server struct {
 	journal        *activity.Journal
 	auditLog       *audit.Logger
 	pushM          *push.Manager
+	apnsM          *push.APNSManager
 	transitionPush interface {
 		Send(context.Context, []byte)
 	}
@@ -417,7 +418,8 @@ func authorizeAuthenticatedIdentity(identity transport.AuthenticatedIdentity, au
 	deviceBoundPush := false
 	switch action.Operation {
 	case "push_open_ref", "push_policy_get", "push_policy_set", "push_snooze", "push_subscribe",
-		"push_test_device", "push_unsubscribe", "push_viewed_pane":
+		"push_test_device", "push_unsubscribe", "push_viewed_pane",
+		"register_apns_token", "unregister_apns_token":
 		deviceBoundPush = true
 	}
 	if deviceBoundPush {
@@ -759,6 +761,13 @@ func (s *Server) Run(ctx context.Context) error {
 		return fmt.Errorf("initialize push manager: %w", err)
 	}
 	s.pushM = pm
+	apnsMgr, apnsErr := push.NewAPNSManager(pushDir, s.cfg.APNSGatewayURL, s.logger)
+	if apnsErr != nil {
+		s.recordSafeError("APNs token store unavailable", apnsErr)
+		s.logger.Warn("apns push manager unavailable", "error", apnsErr)
+	} else {
+		s.apnsM = apnsMgr
+	}
 
 	s.state.SetOnTransition(func(paneID, agent, project, status string, revision int64) {
 		transitionAt := time.Now().UnixMilli()
@@ -980,6 +989,11 @@ func (s *Server) Run(ctx context.Context) error {
 			var pushCleanupErr error
 			if s.pushM != nil {
 				pushCleanupErr = s.pushM.RemoveDevice(credential.DeviceID)
+			}
+			if s.apnsM != nil {
+				if apnsCleanupErr := s.apnsM.UnregisterDevice(credential.DeviceID); apnsCleanupErr != nil && pushCleanupErr == nil {
+					pushCleanupErr = apnsCleanupErr
+				}
 			}
 			time.AfterFunc(250*time.Millisecond, func() {
 				s.hub.DisconnectCredential(credential.CredentialID, credential.Version)
@@ -1362,6 +1376,52 @@ func (s *Server) Run(ctx context.Context) error {
 				ok = s.pushM.UnsubscribeDevice(identity.DeviceID, inbound.Endpoints, inbound.ClientID) == nil
 			}
 			s.hub.Send(client, map[string]any{"type": "push_unsubscribed", "ok": ok})
+		case "register_apns_token":
+			if s.apnsM == nil {
+				s.sendCommandResult(client, inbound.RequestID, action, false, "failed", "APNs push is unavailable", "", nil)
+				break
+			}
+			identity, _ := client.Identity()
+			notifyNeedsYou := true
+			if inbound.NotifyNeedsYou != nil {
+				notifyNeedsYou = *inbound.NotifyNeedsYou
+			}
+			showSessionName := true
+			if inbound.ShowSessionName != nil {
+				showSessionName = *inbound.ShowSessionName
+			}
+			credentialID := strings.TrimSpace(inbound.CredentialID)
+			if credentialID == "" {
+				credentialID = identity.CredentialID
+			}
+			regErr := s.apnsM.Register(push.APNSRegistration{
+				Token:           inbound.Token,
+				Environment:     inbound.Environment,
+				BundleID:        inbound.BundleID,
+				DeviceID:        identity.DeviceID,
+				CredentialID:    credentialID,
+				NotifyNeedsYou:  notifyNeedsYou,
+				NotifyFinished:  inbound.NotifyFinished,
+				ShowSessionName: showSessionName,
+			})
+			if regErr != nil {
+				s.sendCommandResult(client, inbound.RequestID, action, false, "failed", regErr.Error(), "", nil)
+				break
+			}
+			s.sendCommandResult(client, inbound.RequestID, action, true, "completed", "", "", map[string]any{
+				"gateway_configured": s.apnsM.GatewayConfigured(),
+			})
+		case "unregister_apns_token":
+			if s.apnsM == nil {
+				s.sendCommandResult(client, inbound.RequestID, action, false, "failed", "APNs push is unavailable", "", nil)
+				break
+			}
+			identity, _ := client.Identity()
+			if unregErr := s.apnsM.Unregister(inbound.Token, identity.DeviceID); unregErr != nil {
+				s.sendCommandResult(client, inbound.RequestID, action, false, "failed", unregErr.Error(), "", nil)
+				break
+			}
+			s.sendCommandResult(client, inbound.RequestID, action, true, "completed", "", "", nil)
 		case "register_app_origin":
 			if err := s.storePhoneAppOrigin(inbound.Origin); err != nil {
 				s.recordSafeError("phone app origin was not stored", err)
@@ -1715,6 +1775,9 @@ func (s *Server) effectiveCapabilitiesFor(herdrStatus herdr.ServerStatus) []stri
 	if s.pushM != nil {
 		capabilities = append(capabilities, "typed_push", "push_policy")
 	}
+	if s.apnsM != nil {
+		capabilities = append(capabilities, "apns_push")
+	}
 	if s.clipboardRead != nil {
 		capabilities = append(capabilities, protocol.AgentResponseCopyCapability)
 	}
@@ -1886,6 +1949,41 @@ func (s *Server) publishAgentPush(
 	}); err != nil {
 		s.logger.Warn("push notification queueing failed", "pane_id", agent.PaneID, "error", err)
 	}
+	if s.apnsM != nil && s.apnsM.GatewayConfigured() {
+		kind := apnsKindForCategory(category)
+		if kind != "" {
+			sessionName := firstNonEmpty(agent.TabLabel, agent.SessionName, agent.Project, agent.Agent)
+			event := push.APNSTransitionEvent{
+				PaneID:      agent.PaneID,
+				SessionName: sessionName,
+				Hostname:    s.hostname,
+				Kind:        kind,
+			}
+			go s.apnsM.SendTransition(context.Background(), event)
+		}
+	}
+}
+
+func apnsKindForCategory(category push.Category) string {
+	switch category {
+	case push.CategoryAttention:
+		return "approval"
+	case push.CategoryQuestion:
+		return "question"
+	case push.CategoryFinished:
+		return "finished"
+	default:
+		return ""
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleTransition(
