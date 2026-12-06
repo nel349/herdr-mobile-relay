@@ -761,7 +761,7 @@ func (s *Server) Run(ctx context.Context) error {
 		return fmt.Errorf("initialize push manager: %w", err)
 	}
 	s.pushM = pm
-	apnsMgr, apnsErr := push.NewAPNSManager(pushDir, s.cfg.APNSGatewayURL, s.logger)
+	apnsMgr, apnsErr := push.NewAPNSManagerWithToken(pushDir, s.cfg.APNSGatewayURL, s.cfg.APNSGatewayToken, s.logger)
 	if apnsErr != nil {
 		s.recordSafeError("APNs token store unavailable", apnsErr)
 		s.logger.Warn("apns push manager unavailable", "error", apnsErr)

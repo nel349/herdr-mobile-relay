@@ -59,12 +59,17 @@ type APNSManager struct {
 	mu            sync.Mutex
 	path          string
 	gatewayURL    string
+	gatewayToken  string
 	registrations []APNSRegistration
 	logger        *slog.Logger
 	httpClient    *http.Client
 }
 
 func NewAPNSManager(pushDir, gatewayURL string, logger *slog.Logger) (*APNSManager, error) {
+	return NewAPNSManagerWithToken(pushDir, gatewayURL, "", logger)
+}
+
+func NewAPNSManagerWithToken(pushDir, gatewayURL, gatewayToken string, logger *slog.Logger) (*APNSManager, error) {
 	if err := os.MkdirAll(pushDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create apns push dir: %w", err)
 	}
@@ -72,9 +77,10 @@ func NewAPNSManager(pushDir, gatewayURL string, logger *slog.Logger) (*APNSManag
 		logger = slog.Default()
 	}
 	m := &APNSManager{
-		path:       filepath.Join(pushDir, "apns_tokens.json"),
-		gatewayURL: strings.TrimRight(strings.TrimSpace(gatewayURL), "/"),
-		logger:     logger,
+		path:         filepath.Join(pushDir, "apns_tokens.json"),
+		gatewayURL:   strings.TrimRight(strings.TrimSpace(gatewayURL), "/"),
+		gatewayToken: strings.TrimSpace(gatewayToken),
+		logger:       logger,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -251,6 +257,9 @@ func (m *APNSManager) deliverOne(ctx context.Context, endpoint string, reg APNSR
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if m.gatewayToken != "" {
+		req.Header.Set("Authorization", "Bearer "+m.gatewayToken)
+	}
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
