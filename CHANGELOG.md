@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.12] - 2026-12-06
+
+### Added
+
+- Native iOS APNs push bridge (`apns_push` capability, `register_apns_token` / `unregister_apns_token` WebSocket operations, `apns_tokens.json` store, automatic `410` stale-token pruning, and `WHISTLE_APNS_GATEWAY` / `WHISTLE_APNS_GATEWAY_TOKEN` forwarding on approval, question, and finished transitions).
+
 ## [0.25.8-rc.11] - 2026-12-04
 
 ### Fixed
