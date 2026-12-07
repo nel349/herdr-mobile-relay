@@ -57,6 +57,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/tailscaleserve"
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
 	"github.com/0cv/herdr-mobile-relay/internal/unreadprompt"
+	"github.com/0cv/herdr-mobile-relay/internal/simbridge"
 	relayupdate "github.com/0cv/herdr-mobile-relay/internal/update"
 	"github.com/0cv/herdr-mobile-relay/internal/upload"
 	"github.com/0cv/herdr-mobile-relay/internal/web"
@@ -125,6 +126,7 @@ type Server struct {
 	}
 	transitionEnrich func(context.Context, *coordinator.AgentState)
 	sessions         *session.Resolver
+	simM             *simbridge.Manager
 	historyM         *history.Manager
 	conversationM    *conversation.Reader
 	conversationB    *conversation.Browser
@@ -352,6 +354,7 @@ func New(cfg *config.Config, version, revision string, logger *slog.Logger) *Ser
 		herdrC:              herdrClient,
 		herdrStarter:        herdrStarter,
 		paneSizeM:           paneSizeM,
+		simM:                simbridge.NewManager(home),
 		profiles:            profResolver,
 		sessions:            sessResolver,
 		historyM:            histManager,
@@ -1435,6 +1438,12 @@ func (s *Server) Run(ctx context.Context) error {
 			s.hub.Send(client, commandResultMessage(result))
 		case "webrtc_offer", "webrtc_ice", "webrtc_close":
 			s.handleWebRTCSignal(commandCtx, client, action, inbound.RequestID, msg)
+		case "sim_devices":
+			s.handleSimDevices(commandCtx, client, inbound.RequestID)
+		case "sim_frame":
+			s.handleSimFrame(commandCtx, client, inbound)
+		case "sim_input":
+			s.handleSimInput(commandCtx, client, inbound)
 		default:
 			if err := s.expandPromptAttachmentReferences(action, msg, inbound.Target); err != nil {
 				result := &coordinator.CommandResult{
@@ -1660,6 +1669,9 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.hybrid != nil {
 		s.hybrid.close()
 	}
+	if s.simM != nil {
+		s.simM.Close()
+	}
 	if s.udp != nil {
 		_ = s.udp.Close()
 	}
@@ -1782,6 +1794,9 @@ func (s *Server) effectiveCapabilitiesFor(herdrStatus herdr.ServerStatus) []stri
 		capabilities = append(capabilities, "apns_push")
 	}
 	capabilities = append(capabilities, "agent_start_model", "agent_start_fork", "agent_start_approval_mode")
+	if s.simM != nil && s.simM.Available() {
+		capabilities = append(capabilities, "sim_bridge")
+	}
 	if s.clipboardRead != nil {
 		capabilities = append(capabilities, protocol.AgentResponseCopyCapability)
 	}

@@ -158,6 +158,9 @@ var actionCatalog = map[string]ActionMetadata{
 	"reset_devices":              mutateAction("reset_devices", false, true),
 	"revoke_device":              mutateAction("revoke_device", false, true),
 	"send_text":                  mutateAction("send_text", true, true),
+	"sim_devices":                readAction("sim_devices"),
+	"sim_frame":                  readAction("sim_frame"),
+	"sim_input":                  mutateAction("sim_input", false, false),
 	"speak_text":                 readAction("speak_text"),
 	"speech_voice_install":       mutateAction("speech_voice_install", false, true),
 	"speech_voice_remove":        mutateAction("speech_voice_remove", false, true),
@@ -274,6 +277,16 @@ type Inbound struct {
 	Snoozed              bool            `json:"snoozed,omitempty"`
 	Visible              bool            `json:"visible,omitempty"`
 	Unlocked             bool            `json:"unlocked,omitempty"`
+	MaxWidth             int             `json:"max_width,omitempty"`
+	Quality              int             `json:"quality,omitempty"`
+	LastHash             string          `json:"last_hash,omitempty"`
+	Kind                 string          `json:"kind,omitempty"`
+	X                    float64         `json:"x,omitempty"`
+	Y                    float64         `json:"y,omitempty"`
+	X2                   float64         `json:"x2,omitempty"`
+	Y2                   float64         `json:"y2,omitempty"`
+	DurationMs           int             `json:"duration_ms,omitempty"`
+	Button               string          `json:"button,omitempty"`
 }
 
 func DecodeMap(raw map[string]any) (Inbound, error) {
