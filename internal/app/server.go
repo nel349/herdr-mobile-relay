@@ -1778,7 +1778,7 @@ func (s *Server) effectiveCapabilitiesFor(herdrStatus herdr.ServerStatus) []stri
 	if s.apnsM != nil {
 		capabilities = append(capabilities, "apns_push")
 	}
-	capabilities = append(capabilities, "agent_start_model", "agent_start_fork")
+	capabilities = append(capabilities, "agent_start_model", "agent_start_fork", "agent_start_approval_mode")
 	if s.clipboardRead != nil {
 		capabilities = append(capabilities, protocol.AgentResponseCopyCapability)
 	}

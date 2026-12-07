@@ -57,6 +57,9 @@ type StartRequest struct {
 	// ForkFromSessionID is an optional Claude Code session ID to fork natively via
 	// `--resume <id> --fork-session`, leaving the source session untouched.
 	ForkFromSessionID string
+	// ApprovalMode selects how the launched agent handles command permissions:
+	// "" / "default" (ask as usual), "auto" (CLI smart auto-approve), or "bypass" (skip all prompts).
+	ApprovalMode string
 	// HermesProfile is the Hermes Agent profile (`hermes -p <name>`) the launch
 	// should select. It is empty for every other agent kind, and for a Hermes
 	// launch that did not pick one at all; both start the default profile.
@@ -128,6 +131,12 @@ func (l *Lifecycle) ValidateStart(request StartRequest) (profiles.Profile, Start
 		}
 		if !sessionIDPattern.MatchString(request.ForkFromSessionID) {
 			return profiles.Profile{}, request, errors.New("fork_from_session_id contains invalid characters")
+		}
+	}
+	request.ApprovalMode = strings.TrimSpace(strings.ToLower(request.ApprovalMode))
+	if request.ApprovalMode != "" && request.ApprovalMode != "default" {
+		if _, err := approvalModeArgs(profile.Kind, request.ApprovalMode); err != nil {
+			return profiles.Profile{}, request, err
 		}
 	}
 	if !agentNamePattern.MatchString(request.Name) {
@@ -368,7 +377,7 @@ func (l *Lifecycle) launchArgs(kind string, request StartRequest) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	extra, err := branchLaunchArgs(kind, request.Model, request.ForkFromSessionID)
+	extra, err := branchLaunchArgs(kind, request.Model, request.ForkFromSessionID, request.ApprovalMode)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +397,36 @@ func supportsNativeFork(kind string) bool {
 	return kind == "claude"
 }
 
-func branchLaunchArgs(kind, model, forkFromSessionID string) ([]string, error) {
+func approvalModeArgs(kind, mode string) ([]string, error) {
+	switch mode {
+	case "", "default":
+		return nil, nil
+	case "auto":
+		switch kind {
+		case "claude":
+			return []string{"--permission-mode", "auto"}, nil
+		case "agy", "antigravity-cli":
+			return []string{"--mode", "auto"}, nil
+		case "codex":
+			return []string{"--approve-for-me"}, nil
+		default:
+			return nil, fmt.Errorf("approval_mode %q is not supported for %s", mode, kind)
+		}
+	case "bypass":
+		switch kind {
+		case "claude", "agy", "antigravity-cli":
+			return []string{"--dangerously-skip-permissions"}, nil
+		case "codex":
+			return []string{"--dangerously-bypass-approvals-and-sandbox"}, nil
+		default:
+			return nil, fmt.Errorf("approval_mode %q is not supported for %s", mode, kind)
+		}
+	default:
+		return nil, fmt.Errorf("approval_mode %q must be default, auto, or bypass", mode)
+	}
+}
+
+func branchLaunchArgs(kind, model, forkFromSessionID, approvalMode string) ([]string, error) {
 	var args []string
 	if forkFromSessionID != "" {
 		if !supportsNativeFork(kind) {
@@ -408,6 +446,11 @@ func branchLaunchArgs(kind, model, forkFromSessionID string) ([]string, error) {
 		}
 		args = append(args, "--model", model)
 	}
+	approvalArgs, err := approvalModeArgs(kind, approvalMode)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, approvalArgs...)
 	return args, nil
 }
 

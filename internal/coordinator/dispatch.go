@@ -738,6 +738,7 @@ func (d *Dispatcher) handleAgentStart(ctx context.Context, receivedAt time.Time,
 		Prompt:            stringValue(message, "prompt"),
 		Model:             stringValue(message, "model"),
 		ForkFromSessionID: stringValue(message, "fork_from_session_id"),
+		ApprovalMode:      stringValue(message, "approval_mode"),
 		HermesProfile:     stringValue(message, "hermes_profile"),
 	}
 	if request.ProfileID == "" || request.Name == "" || request.Cwd == "" {
