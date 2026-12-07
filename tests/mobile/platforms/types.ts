@@ -66,7 +66,7 @@ export function runtimeScript(): string {
       : '';
     const documentEntry = location.pathname === '/' ? '/index.html' : location.pathname;
     const versionMatch = [...document.querySelectorAll('main, p, small')]
-      .map((node) => (node.textContent || '').match(/Phone app version\\s+(\\d+\\.\\d+\\.\\d+)/))
+      .map((node) => (node.textContent || '').match(/Phone app version\\s+(\\d+\\.\\d+\\.\\d+(?:-rc\\.[1-9]\\d*)?)/))
       .find((match) => match);
     const version = versionMatch?.[1] || String(metadata.release_version || metadata.version || '');
     const identityNode = document.querySelector('[data-app-assets]');

@@ -1355,6 +1355,32 @@ test('WebDriver runtime script returns an identity from function-body execution'
   assert.equal(identity.applicationInitialized, true);
 });
 
+// The fork's releases are release candidates: the phone app shows "Phone app version 0.25.8-rc.11",
+// and the upgrade test failed on both phones when the rc suffix was cut off (6 Dec 2026).
+test('runtime script reads a release candidate phone app version whole', async () => {
+  const document = {
+    querySelector: (selector: string) => selector === '[data-app-assets]'
+      ? { getAttribute: (name: string) => name === 'data-app-assets' ? '508' : '02a8f57e78a2ca34' }
+      : selector.startsWith('script')
+        ? { getAttribute: () => '/assets/app-abc.js' }
+        : { sheet: {}, getAttribute: () => '/assets/app-abc.css' },
+    querySelectorAll: () => [{ textContent: 'Relay version 0.25.8-rc.13 Phone app version 0.25.8-rc.11' }],
+    documentElement: { dataset: { appAssets: '508', appBuild: '02a8f57e78a2ca34', herdrCssReady: '1' } },
+    getElementById: () => ({ childNodes: [{}] }),
+  };
+  const location = { href: 'https://localhost/builds/0.25.8-rc.11-508-02a8f57e78a2ca34/index.html', origin: 'https://localhost', pathname: '/builds/0.25.8-rc.11-508-02a8f57e78a2ca34/index.html' };
+  const XMLHttpRequest = class {
+    status = 200;
+    responseText = JSON.stringify({ version: '0.25.8-rc.13', assets: 510, build: 'ed29a30ddce3957b' });
+    open() {}
+    send() {}
+  };
+  const identity = new Function('document', 'window', 'navigator', 'performance', 'location', 'XMLHttpRequest', runtimeScript())(
+    document, { matchMedia: () => ({ matches: true }) }, { userAgent: 'test', standalone: false }, { timeOrigin: 123 }, location, XMLHttpRequest,
+  ) as RuntimeIdentity;
+  assert.equal(identity.version, '0.25.8-rc.11', 'the version the running app shows, rc suffix included, not the relay\'s version.json');
+});
+
 test('runtime script observations satisfy baseline and candidate validation contracts', async () => {
   const definitions = JSON.parse(await readFile(join(repositoryRoot, 'tests/mobile/baselines.json'), 'utf8')).baselines as Array<Record<string, unknown>>;
   const origin = 'https://fixture.test';
