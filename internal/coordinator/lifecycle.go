@@ -39,7 +39,11 @@ const (
 	agentStartRetryMax     = 1500 * time.Millisecond
 )
 
-var agentNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+var (
+	agentNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	modelIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+	sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+)
 
 type StartRequest struct {
 	ProfileID   string
@@ -48,6 +52,11 @@ type StartRequest struct {
 	Name        string
 	Cwd         string
 	Prompt      string
+	// Model is an optional CLI model identifier passed via `--model <model>` when supported.
+	Model string
+	// ForkFromSessionID is an optional Claude Code session ID to fork natively via
+	// `--resume <id> --fork-session`, leaving the source session untouched.
+	ForkFromSessionID string
 	// HermesProfile is the Hermes Agent profile (`hermes -p <name>`) the launch
 	// should select. It is empty for every other agent kind, and for a Hermes
 	// launch that did not pick one at all; both start the default profile.
@@ -101,6 +110,24 @@ func (l *Lifecycle) ValidateStart(request StartRequest) (profiles.Profile, Start
 		// pane to clean up and no obvious cause.
 		if !hermesprofiles.Exists(l.home, request.HermesProfile) {
 			return profiles.Profile{}, request, fmt.Errorf("hermes profile %q is not installed on this computer", request.HermesProfile)
+		}
+	}
+	request.Model = strings.TrimSpace(request.Model)
+	if request.Model != "" {
+		if !supportsModelFlag(profile.Kind) {
+			return profiles.Profile{}, request, fmt.Errorf("model selection at launch is not supported for %s", profile.Kind)
+		}
+		if !modelIDPattern.MatchString(request.Model) {
+			return profiles.Profile{}, request, errors.New("model identifier contains invalid characters")
+		}
+	}
+	request.ForkFromSessionID = strings.TrimSpace(request.ForkFromSessionID)
+	if request.ForkFromSessionID != "" {
+		if !supportsNativeFork(profile.Kind) {
+			return profiles.Profile{}, request, errors.New("fork_from_session_id is only supported for Claude agents")
+		}
+		if !sessionIDPattern.MatchString(request.ForkFromSessionID) {
+			return profiles.Profile{}, request, errors.New("fork_from_session_id contains invalid characters")
 		}
 	}
 	if !agentNamePattern.MatchString(request.Name) {
@@ -337,7 +364,51 @@ func (l *Lifecycle) trustQuestionShown(paneID, agent string) bool {
 // launchArgs is the agent-side argv for an agent started from the phone, the
 // same on both launch paths (Herdr's one-step launch and the older path).
 func (l *Lifecycle) launchArgs(kind string, request StartRequest) ([]string, error) {
-	return kindAgentArgs(kind, request.HermesProfile, agentmail.FolderForAgents())
+	args, err := kindAgentArgs(kind, request.HermesProfile, agentmail.FolderForAgents())
+	if err != nil {
+		return nil, err
+	}
+	extra, err := branchLaunchArgs(kind, request.Model, request.ForkFromSessionID)
+	if err != nil {
+		return nil, err
+	}
+	return append(args, extra...), nil
+}
+
+func supportsModelFlag(kind string) bool {
+	switch kind {
+	case "claude", "agy", "antigravity-cli", "codex", "gemini":
+		return true
+	default:
+		return false
+	}
+}
+
+func supportsNativeFork(kind string) bool {
+	return kind == "claude"
+}
+
+func branchLaunchArgs(kind, model, forkFromSessionID string) ([]string, error) {
+	var args []string
+	if forkFromSessionID != "" {
+		if !supportsNativeFork(kind) {
+			return nil, errors.New("fork_from_session_id is only supported for Claude agents")
+		}
+		if !sessionIDPattern.MatchString(forkFromSessionID) {
+			return nil, errors.New("fork_from_session_id contains invalid characters")
+		}
+		args = append(args, "--resume", forkFromSessionID, "--fork-session")
+	}
+	if model != "" {
+		if !supportsModelFlag(kind) {
+			return nil, fmt.Errorf("model selection at launch is not supported for %s", kind)
+		}
+		if !modelIDPattern.MatchString(model) {
+			return nil, errors.New("model identifier contains invalid characters")
+		}
+		args = append(args, "--model", model)
+	}
+	return args, nil
 }
 
 // kindAgentArgs is the agent-side argv for a supported kind: Hermes' profile,

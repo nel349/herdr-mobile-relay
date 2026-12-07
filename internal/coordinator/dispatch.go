@@ -731,12 +731,14 @@ func (d *Dispatcher) handleAcknowledge(requestID, paneID string) *CommandResult 
 
 func (d *Dispatcher) handleAgentStart(ctx context.Context, receivedAt time.Time, requestID string, message map[string]any) *CommandResult {
 	request := StartRequest{
-		ProfileID:     stringValue(message, "profile_id"),
-		WorkspaceID:   stringValue(message, "workspace_id"),
-		Name:          stringValue(message, "name"),
-		Cwd:           stringValue(message, "cwd"),
-		Prompt:        stringValue(message, "prompt"),
-		HermesProfile: stringValue(message, "hermes_profile"),
+		ProfileID:         stringValue(message, "profile_id"),
+		WorkspaceID:       stringValue(message, "workspace_id"),
+		Name:              stringValue(message, "name"),
+		Cwd:               stringValue(message, "cwd"),
+		Prompt:            stringValue(message, "prompt"),
+		Model:             stringValue(message, "model"),
+		ForkFromSessionID: stringValue(message, "fork_from_session_id"),
+		HermesProfile:     stringValue(message, "hermes_profile"),
 	}
 	if request.ProfileID == "" || request.Name == "" || request.Cwd == "" {
 		return d.fail(requestID, "agent_start", "", "Profile, name, and working directory are required")
