@@ -1955,7 +1955,7 @@ func (s *Server) publishAgentPush(
 		if kind != "" {
 			sessionName := firstNonEmpty(agent.TabLabel, agent.SessionName, agent.Project, agent.Agent)
 			event := push.APNSTransitionEvent{
-				PaneID:      agent.PaneID,
+				PaneID:      firstNonEmpty(agent.RawPaneID, agent.PaneID),
 				SessionName: sessionName,
 				Hostname:    s.hostname,
 				Kind:        kind,
