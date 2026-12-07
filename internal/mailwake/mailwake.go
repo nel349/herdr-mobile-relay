@@ -38,6 +38,11 @@ type Agent struct {
 	Kind string
 	// Name is the name the phone shows for the session.
 	Name string
+	// Tab is the session's tab in Herdr: its mail name is this one's MailName, as agent-mail's
+	// whoami prints it.
+	Tab string
+	// Folder is the folder it works in, so a list of names says which session is which.
+	Folder string
 	// Also are the session's other names: its name in Herdr and the title the agent gave its
 	// conversation. Mail addressed to any of them reaches it, as long as no other session has it.
 	Also   []string
@@ -89,6 +94,9 @@ type Waker struct {
 	told map[string]*telling
 	// marked holds the sessions whose inbox carries the Marker, with when it was last renewed.
 	marked map[string]time.Time
+	// listed is the List last written, and when.
+	listed   string
+	listedAt time.Time
 	// unmatched remembers inboxes already logged as having no single session to tell, so the
 	// log says it once per message rather than every few seconds.
 	unmatched map[string]string
@@ -131,6 +139,7 @@ func (w *Waker) Tick(ctx context.Context) {
 	agents := w.opts.Agents()
 	now := w.opts.Now()
 	w.mark(agents, now)
+	w.list(agents, now)
 	inboxes := w.inboxes()
 	for session := range w.told {
 		if _, ok := inboxes[session]; !ok {
@@ -293,6 +302,119 @@ func (w *Waker) unmarkAll() {
 		_ = os.Remove(filepath.Join(w.opts.Root, session, w.markerName()))
 	}
 	w.marked = map[string]time.Time{}
+	_ = os.Remove(w.listName())
+	w.listed, w.listedAt = "", time.Time{}
+}
+
+// List is the file where each relay keeps the sessions it can tell about mail, in ~/.agent-mail
+// with its instance after the name, as markers have: one line per session, its mail name, agent
+// and folder, separated by tabs. agent-mail's names reads it, and the relay answers it to the
+// owner's other computers, so a sender picks a name that exists instead of guessing (6 Dec 2026: a
+// session guessed "mn-cli" and "mn cli" for the tab "mn cli", and neither was told). It is renewed
+// as markers are; one older than MarkerFresh is from a relay that stopped.
+const List = ".sessions"
+
+func (w *Waker) listName() string {
+	return filepath.Join(w.opts.Root, List+strings.TrimPrefix(w.markerName(), Marker))
+}
+
+// list writes the sessions this relay can tell, when they change and every MarkerRenew.
+func (w *Waker) list(agents []Agent, now time.Time) {
+	var lines []string
+	for _, agent := range agents {
+		name := agent.MailName()
+		if name == "" {
+			continue
+		}
+		lines = append(lines, strings.Join([]string{name, oneField(agent.Kind), oneField(agent.Folder)}, "\t"))
+	}
+	sort.Strings(lines)
+	content := strings.Join(lines, "\n")
+	if len(lines) > 0 {
+		content += "\n"
+	}
+	if content == w.listed && now.Sub(w.listedAt) < MarkerRenew {
+		return
+	}
+	path := w.listName()
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, []byte(content), 0o600); err != nil {
+		return
+	}
+	_ = os.Chtimes(temp, now, now)
+	if err := os.Rename(temp, path); err != nil {
+		_ = os.Remove(temp)
+		return
+	}
+	w.listed, w.listedAt = content, now
+}
+
+func oneField(value string) string {
+	return strings.Join(strings.Fields(value), " ")
+}
+
+// Named is a session one of this computer's relays can tell about mail.
+type Named struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Folder string `json:"folder"`
+	// Shared says more than one session has this name: mail to it is delivered, but none is told.
+	Shared bool `json:"shared,omitempty"`
+}
+
+// Names reads every relay's List on this computer that is fresh, sorted by name.
+func Names(root string, now time.Time) []Named {
+	files, _ := filepath.Glob(filepath.Join(root, List+"*"))
+	var names []Named
+	count := map[string]int{}
+	for _, file := range files {
+		if strings.HasSuffix(file, ".tmp") {
+			continue
+		}
+		info, err := os.Stat(file)
+		if err != nil || now.Sub(info.ModTime()) >= MarkerFresh {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Split(line, "\t")
+			if len(fields) != 3 || !validSession(fields[0]) {
+				continue
+			}
+			names = append(names, Named{Name: fields[0], Kind: fields[1], Folder: fields[2]})
+			count[strings.ToLower(fields[0])]++
+		}
+	}
+	for i := range names {
+		names[i].Shared = count[strings.ToLower(names[i].Name)] > 1
+	}
+	sort.SliceStable(names, func(i, j int) bool { return strings.ToLower(names[i].Name) < strings.ToLower(names[j].Name) })
+	return names
+}
+
+// MailName is the agent-mail name of a tab or session called name: each run of spaces, with any
+// dashes beside it, becomes one dash, so the tabs "mn cli" and "mn - cli" are mn-cli, as whoami
+// prints it and send writes to it. "" when it can be none: it would hold /, \, @, .., -- or a
+// control character, or begin with a dot or a dash (a name the scripts would read as an option).
+func MailName(name string) string {
+	mail := spaces.ReplaceAllString(strings.Trim(name, " "), "-")
+	if len(mail) > 64 || strings.HasPrefix(mail, "-") || !validSession(mail) {
+		return ""
+	}
+	return mail
+}
+
+var spaces = regexp.MustCompile(`-*(?: +-*)+`)
+
+// MailName is the name the session takes mail under: its tab's, or else the name the phone shows.
+func (a Agent) MailName() string {
+	if name := MailName(a.Tab); name != "" {
+		return name
+	}
+	return MailName(a.Name)
 }
 
 // Line is what the session is told: who wrote, and the one command that reads the mail.
@@ -352,8 +474,8 @@ func match(agents []Agent, session string) (Agent, bool) {
 
 // answersTo answers whether a session has the name, as the phone shows it or as one of its others.
 func answersTo(agent Agent, name string) bool {
-	for _, candidate := range append([]string{agent.Name}, agent.Also...) {
-		if strings.EqualFold(strings.TrimSpace(candidate), name) {
+	for _, candidate := range append([]string{agent.Name, agent.Tab}, agent.Also...) {
+		if mail := MailName(candidate); mail != "" && strings.EqualFold(mail, name) {
 			return true
 		}
 	}

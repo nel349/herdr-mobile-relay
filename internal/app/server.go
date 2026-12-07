@@ -1549,7 +1549,10 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("/ws", s.hub.HandleWebSocket)
 	// agent-mail from the owner's other computers, accepted only from their own Tailscale account.
-	mux.Handle("POST /mail", agentmail.New(agentmail.DefaultOptions(tailscaleserve.OwnerLogin, s.logger)))
+	// Its names list, the sessions mail here can reach, is for the same devices only.
+	mail := agentmail.New(agentmail.DefaultOptions(tailscaleserve.OwnerLogin, s.logger))
+	mux.Handle("POST /mail", mail)
+	mux.Handle("GET "+agentmail.NamesPath, mail)
 	mux.HandleFunc("/", s.handleRoot)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !canonicalHTTPPath(r.URL.Path) {
@@ -3920,7 +3923,8 @@ func (s *Server) mailWaker() *mailwake.Waker {
 					continue
 				}
 				agents = append(agents, mailwake.Agent{PaneID: agent.PaneID, Kind: agent.Agent, Name: shownName(agent),
-					Also: []string{agent.Name, agent.TabLabel, agent.SessionName}, Status: agent.Status})
+					Tab: agent.TabLabel, Folder: agent.Project,
+					Also: []string{agent.Name, agent.SessionName}, Status: agent.Status})
 			}
 			return agents
 		},

@@ -171,20 +171,25 @@ func TestMailIsRefusedWhenOffOrNotSetUp(t *testing.T) {
 
 func TestNamesThatCouldLeaveTheInboxAreRefused(t *testing.T) {
 	cases := map[string]Message{
-		"to with a slash":    {To: "../x", From: "b@m", Subject: "s", Body: "hi"},
-		"to with dots":       {To: "a..b", From: "b@m", Subject: "s", Body: "hi"},
-		"to hidden":          {To: ".x", From: "b@m", Subject: "s", Body: "hi"},
-		"to with @":          {To: "a@m", From: "b@m", Subject: "s", Body: "hi"},
-		"to with --":         {To: "a--b", From: "b@m", Subject: "s", Body: "hi"},
-		"to empty":           {To: "", From: "b@m", Subject: "s", Body: "hi"},
-		"to too long":        {To: strings.Repeat("a", 65), From: "b@m", Subject: "s", Body: "hi"},
-		"to with a newline":  {To: "a\nb", From: "b@m", Subject: "s", Body: "hi"},
-		"from with a slash":  {To: "a", From: "b/c@m", Subject: "s", Body: "hi"},
-		"from without host":  {To: "a", From: "b", Subject: "s", Body: "hi"},
-		"from with bad host": {To: "a", From: "b@M_X", Subject: "s", Body: "hi"},
-		"subject two lines":  {To: "a", From: "b@m", Subject: "s\nx", Body: "hi"},
-		"subject too long":   {To: "a", From: "b@m", Subject: strings.Repeat("s", 201), Body: "hi"},
-		"no body":            {To: "a", From: "b@m", Subject: "s", Body: "  \n"},
+		"to with a slash":     {To: "../x", From: "b@m", Subject: "s", Body: "hi"},
+		"to with dots":        {To: "a..b", From: "b@m", Subject: "s", Body: "hi"},
+		"to hidden":           {To: ".x", From: "b@m", Subject: "s", Body: "hi"},
+		"to with @":           {To: "a@m", From: "b@m", Subject: "s", Body: "hi"},
+		"to with --":          {To: "a--b", From: "b@m", Subject: "s", Body: "hi"},
+		"to empty":            {To: "", From: "b@m", Subject: "s", Body: "hi"},
+		"to too long":         {To: strings.Repeat("a", 65), From: "b@m", Subject: "s", Body: "hi"},
+		"to with a newline":   {To: "a\nb", From: "b@m", Subject: "s", Body: "hi"},
+		"to with a backslash": {To: "a\\b", From: "b@m", Subject: "s", Body: "hi"},
+		// A name with spaces that cannot become a mail name: no session would ever be told of it.
+		"to dash then space":     {To: "-a b", From: "b@m", Subject: "s", Body: "hi"},
+		"to only spaces":         {To: "   ", From: "b@m", Subject: "s", Body: "hi"},
+		"from with a slash":      {To: "a", From: "b/c@m", Subject: "s", Body: "hi"},
+		"from with a dash first": {To: "a", From: "-b@m", Subject: "s", Body: "hi"},
+		"from without host":      {To: "a", From: "b", Subject: "s", Body: "hi"},
+		"from with bad host":     {To: "a", From: "b@M_X", Subject: "s", Body: "hi"},
+		"subject two lines":      {To: "a", From: "b@m", Subject: "s\nx", Body: "hi"},
+		"subject too long":       {To: "a", From: "b@m", Subject: strings.Repeat("s", 201), Body: "hi"},
+		"no body":                {To: "a", From: "b@m", Subject: "s", Body: "  \n"},
 	}
 	for name, m := range cases {
 		f := newFixture(t)
@@ -296,5 +301,90 @@ func TestTheSenderHearsWhetherASessionIsTold(t *testing.T) {
 	}
 	if len(f.inbox("nobody")) != 1 {
 		t.Fatal("it should still be in the inbox")
+	}
+}
+
+// Mail sent to a tab's label reaches its mail name: "mn cli" is mn-cli, as whoami prints it.
+func TestMailToATabsLabelReachesItsMailName(t *testing.T) {
+	f := newFixture(t)
+	rec := f.post(owner, message("mn cli", "build club 1@mb-mamalon", "s", "hello"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "delivered to mn-cli") {
+		t.Fatalf("the sender should hear the name it went to: %s", rec.Body.String())
+	}
+	got := f.inbox("mn-cli")
+	if len(got) != 1 || !strings.HasSuffix(got[0], "-from-build-club-1@mb-mamalon.md") {
+		t.Fatalf("mn-cli inbox = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "mn cli")); err == nil {
+		t.Fatal("no folder with a space should be made: no relay tells one")
+	}
+}
+
+func (f *fixture) names(sender string) (*httptest.ResponseRecorder, map[string]any) {
+	f.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, NamesPath, nil)
+	if sender != "" {
+		req.Header.Set("Tailscale-User-Login", sender)
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return rec, body
+}
+
+// The owner's other computers read the names this computer's relays tell, and nobody else does.
+func TestTheOwnersOtherComputersReadTheNamesHere(t *testing.T) {
+	f := newFixture(t)
+	list := filepath.Join(f.root, ".sessions-main")
+	if err := os.WriteFile(list, []byte("mn-cli\tclaude\tmn-cli\nwhistle-app\tclaude\twhistle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(list, f.now, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, body := f.names(owner)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	got, _ := json.Marshal(body["names"])
+	if want := `[{"folder":"mn-cli","kind":"claude","name":"mn-cli"},{"folder":"whistle","kind":"claude","name":"whistle-app"}]`; string(got) != want {
+		t.Fatalf("names = %s, want %s", got, want)
+	}
+
+	if rec, _ := f.names(""); rec.Code != http.StatusForbidden {
+		t.Fatalf("without Tailscale: %d, want 403", rec.Code)
+	}
+	if rec, _ := f.names("someone@else"); rec.Code != http.StatusForbidden {
+		t.Fatalf("another account: %d, want 403", rec.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, NamesPath, strings.NewReader("{}"))
+	req.Header.Set("Tailscale-User-Login", owner)
+	post := httptest.NewRecorder()
+	f.handler.ServeHTTP(post, req)
+	if post.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST to the names: %d, want 405", post.Code)
+	}
+
+	// No relay listing anything: an empty list, not null.
+	if err := os.Remove(list); err != nil {
+		t.Fatal(err)
+	}
+	if rec, body := f.names(owner); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"names":[]`) {
+		t.Fatalf("no names: %d %v", rec.Code, body)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(f.offFlag), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.offFlag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := f.names(owner); rec.Code != http.StatusForbidden {
+		t.Fatalf("agent-mail off: %d, want 403", rec.Code)
 	}
 }

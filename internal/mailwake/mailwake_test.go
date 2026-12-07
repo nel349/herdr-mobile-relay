@@ -498,3 +498,116 @@ func TestANewSessionUnderTheNameIsToldAfresh(t *testing.T) {
 		t.Fatalf("a new session under the name should be told afresh: %+v", h.typed)
 	}
 }
+
+// A tab's mail name is its label with each run of spaces as one dash, as whoami prints it: the
+// tab "mn cli" was never told about mail sent to "mn-cli" or "mn cli" (6 Dec 2026).
+func TestATabsMailNameJoinsItsWordsWithDashes(t *testing.T) {
+	for label, want := range map[string]string{
+		"mn cli":                "mn-cli",
+		"  mn   cli ":           "mn-cli",
+		"mn - cli":              "mn-cli",
+		"kuira android sdk":     "kuira-android-sdk",
+		"whistle-app":           "whistle-app",
+		"Armet":                 "Armet",
+		"":                      "",
+		"   ":                   "",
+		"a--b":                  "",
+		"a\nb":                  "",
+		"a\tb":                  "",
+		".hidden":               "",
+		"-x":                    "",
+		" - x":                  "",
+		"a\\b":                  "",
+		"a/b":                   "",
+		"a@b":                   "",
+		"a..b":                  "",
+		strings.Repeat("x", 65): "",
+	} {
+		if got := MailName(label); got != want {
+			t.Errorf("MailName(%q) = %q, want %q", label, got, want)
+		}
+	}
+}
+
+func TestASessionInATabWithSpacesIsToldUnderItsDashedName(t *testing.T) {
+	h := newHarness(t)
+	h.agents = []Agent{{PaneID: "w1:pA", Kind: "claude", Name: "Midnight CLI review", Tab: "mn cli", Status: "idle"}}
+	h.screens["w1:pA"] = claudeIdle
+	h.mail(t, "mn-cli", "2026-12-07T031829Z-a41f65-from-build-club-1@mb-mamalon.md", "build-club-1@mb-mamalon")
+	h.waker.Tick(context.Background())
+	if len(h.typed) != 1 || h.typed[0].pane != "w1:pA" {
+		t.Fatalf("mail to mn-cli should reach the session in the tab \"mn cli\": %+v", h.typed)
+	}
+	if !strings.Contains(h.typed[0].text, "next --now mn-cli ") {
+		t.Fatalf("the line should name the inbox it reads: %q", h.typed[0].text)
+	}
+	if !markerAt(h, "mn-cli") {
+		t.Fatal("mn-cli should be marked as a name the relay tells")
+	}
+}
+
+func readList(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Each relay lists the sessions it can tell, under its own instance, and Names reads them all:
+// what a sender picks a name from instead of guessing.
+func TestTheListNamesEverySessionARelayCanTell(t *testing.T) {
+	h := newHarness(t)
+	quiet := func(agents *[]Agent, instance string) *Waker {
+		return New(Options{Root: h.root, Instance: instance, Agents: func() []Agent { return *agents },
+			Screen: func(context.Context, string) (string, error) { return "", errors.New("none") },
+			Type:   func(context.Context, string, string, string) error { return nil },
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	}
+	mine := []Agent{
+		{PaneID: "a", Kind: "claude", Name: "Midnight CLI review", Tab: "mn cli", Folder: "mn-cli", Status: "working"},
+		{PaneID: "b", Kind: "agy", Name: "whistle-app-agy", Tab: "", Folder: "whistle", Status: "idle"},
+		{PaneID: "c", Kind: "claude", Name: "a/b", Tab: "x--y", Folder: "odd", Status: "idle"},
+	}
+	theirs := []Agent{{PaneID: "d", Kind: "codex", Name: "Mn Cli", Tab: "Mn  Cli", Folder: "other\tplace", Status: "idle"}}
+	first, second := quiet(&mine, "main"), quiet(&theirs, "paired/one")
+	first.Tick(context.Background())
+	second.Tick(context.Background())
+
+	if got, want := readList(t, filepath.Join(h.root, List+"-main")), "mn-cli\tclaude\tmn-cli\nwhistle-app-agy\tagy\twhistle\n"; got != want {
+		t.Fatalf("list = %q, want %q: a tab's dashed name, or the shown name when there is no tab; none for a session with no valid name", got, want)
+	}
+	names := Names(h.root, time.Now())
+	want := []Named{
+		{Name: "mn-cli", Kind: "claude", Folder: "mn-cli", Shared: true},
+		{Name: "Mn-Cli", Kind: "codex", Folder: "other place", Shared: true},
+		{Name: "whistle-app-agy", Kind: "agy", Folder: "whistle"},
+	}
+	if len(names) != len(want) {
+		t.Fatalf("names = %+v, want %+v", names, want)
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("names[%d] = %+v, want %+v (a name two sessions have is marked shared: mail to it is told to neither)", i, names[i], want[i])
+		}
+	}
+	if got := Names(h.root, time.Now().Add(2*MarkerFresh)); len(got) != 0 {
+		t.Fatalf("a list not renewed is from a relay that stopped: %+v", got)
+	}
+
+	// A session that goes leaves the list at the next look; agent-mail turned off takes the list away.
+	mine = mine[1:2]
+	first.Tick(context.Background())
+	if got := readList(t, filepath.Join(h.root, List+"-main")); got != "whistle-app-agy\tagy\twhistle\n" {
+		t.Fatalf("after mn cli closed: %q", got)
+	}
+	first.opts.Off = func() bool { return true }
+	first.Tick(context.Background())
+	if _, err := os.Stat(filepath.Join(h.root, List+"-main")); err == nil {
+		t.Fatal("with agent-mail off, the relay's list should go")
+	}
+	if _, err := os.Stat(filepath.Join(h.root, List+"-paired_one")); err != nil {
+		t.Fatal("one relay's list must not take another's")
+	}
+}

@@ -106,7 +106,8 @@ func FolderForAgents() string {
 	return options.Root
 }
 
-// Handler serves POST /mail.
+// Handler serves POST /mail, and GET /mail/names: the sessions this computer's relays tell about
+// mail, so a sender on another computer picks a name that exists.
 type Handler struct {
 	opts Options
 
@@ -135,35 +136,27 @@ type Message struct {
 	Body    string `json:"body"`
 }
 
+// NamesPath is where the sessions are listed.
+const NamesPath = "/mail/names"
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == NamesPath {
+		if r.Method != http.MethodGet {
+			reply(w, http.StatusMethodNotAllowed, "the names are read with GET")
+			return
+		}
+		if _, ok := h.admit(w, r); !ok {
+			return
+		}
+		replyWith(w, http.StatusOK, "the sessions this computer's relays tell about mail", map[string]any{"names": h.names()})
+		return
+	}
 	if r.Method != http.MethodPost {
 		reply(w, http.StatusMethodNotAllowed, "mail is sent with POST")
 		return
 	}
-	sender := strings.TrimSpace(r.Header.Get("Tailscale-User-Login"))
-	if sender == "" {
-		reply(w, http.StatusForbidden, "mail is accepted only through Tailscale, from your own devices")
-		return
-	}
-	owner, err := h.ownerLogin(false)
-	if err != nil {
-		h.opts.Logger.Warn("agent-mail cannot tell who owns this computer", "error", err)
-		reply(w, http.StatusServiceUnavailable, "this computer cannot check the sender: Tailscale is not running or signed in")
-		return
-	}
-	if !strings.EqualFold(sender, owner) {
-		// The owner may have signed in again as someone else: look once more before refusing.
-		if owner, err = h.ownerLogin(true); err != nil || !strings.EqualFold(sender, owner) {
-			reply(w, http.StatusForbidden, "mail is accepted only from devices of this computer's own Tailscale account")
-			return
-		}
-	}
-	if _, err := os.Stat(h.opts.OffFlag); err == nil {
-		reply(w, http.StatusForbidden, "agent-mail is off on this computer (whistle mail on turns it on)")
-		return
-	}
-	if info, err := os.Stat(filepath.Join(h.opts.Root, "bin")); err != nil || !info.IsDir() {
-		reply(w, http.StatusNotFound, "agent-mail is not set up on this computer (the Whistle install line sets it up)")
+	sender, ok := h.admit(w, r)
+	if !ok {
 		return
 	}
 	if !h.allow() {
@@ -184,6 +177,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadRequest, "the message is not valid JSON with to, from, subject and body")
 		return
 	}
+	msg.normalize()
 	if problem := msg.check(); problem != "" {
 		reply(w, http.StatusBadRequest, problem)
 		return
@@ -208,6 +202,47 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.opts.Logger.Info("agent-mail delivered to a session no relay here tells; the sender is told so", "to", msg.To)
 	}
 	replyWith(w, http.StatusCreated, deliveredSays(msg.To, told), map[string]any{"told": told})
+}
+
+// admit lets in only the owner's own devices, through Tailscale, while agent-mail is set up and on
+// here, and answers the sender's account. It has replied when it refuses.
+func (h *Handler) admit(w http.ResponseWriter, r *http.Request) (string, bool) {
+	sender := strings.TrimSpace(r.Header.Get("Tailscale-User-Login"))
+	if sender == "" {
+		reply(w, http.StatusForbidden, "mail is accepted only through Tailscale, from your own devices")
+		return "", false
+	}
+	owner, err := h.ownerLogin(false)
+	if err != nil {
+		h.opts.Logger.Warn("agent-mail cannot tell who owns this computer", "error", err)
+		reply(w, http.StatusServiceUnavailable, "this computer cannot check the sender: Tailscale is not running or signed in")
+		return "", false
+	}
+	if !strings.EqualFold(sender, owner) {
+		// The owner may have signed in again as someone else: look once more before refusing.
+		if owner, err = h.ownerLogin(true); err != nil || !strings.EqualFold(sender, owner) {
+			reply(w, http.StatusForbidden, "mail is accepted only from devices of this computer's own Tailscale account")
+			return "", false
+		}
+	}
+	if _, err := os.Stat(h.opts.OffFlag); err == nil {
+		reply(w, http.StatusForbidden, "agent-mail is off on this computer (whistle mail on turns it on)")
+		return "", false
+	}
+	if info, err := os.Stat(filepath.Join(h.opts.Root, "bin")); err != nil || !info.IsDir() {
+		reply(w, http.StatusNotFound, "agent-mail is not set up on this computer (the Whistle install line sets it up)")
+		return "", false
+	}
+	return sender, true
+}
+
+// names lists the sessions this computer's relays tell, never nil, so the answer is a list.
+func (h *Handler) names() []mailwake.Named {
+	names := mailwake.Names(h.opts.Root, h.opts.Now())
+	if names == nil {
+		names = []mailwake.Named{}
+	}
+	return names
 }
 
 // told waits a moment for a relay here to mark the session, as it does for a mail folder that
@@ -272,9 +307,22 @@ func (h *Handler) allow() bool {
 	return true
 }
 
+// normalize writes the names as agent-mail does: a tab's words joined by dashes, so mail sent to
+// "mn cli" reaches the session in the tab "mn cli", whose mail name is mn-cli.
+func (m *Message) normalize() {
+	if name := mailwake.MailName(m.To); name != "" {
+		m.To = name
+	}
+	if from, machine, remote := strings.Cut(m.From, "@"); remote {
+		if name := mailwake.MailName(from); name != "" {
+			m.From = name + "@" + machine
+		}
+	}
+}
+
 func (m Message) check() string {
 	if !validSession(m.To) {
-		return "to must be a session name: up to 64 characters, without /, .., @, -- or control characters"
+		return "to must be a session name: up to 64 characters, without /, \\, .., @, -- or control characters, not starting with . or -"
 	}
 	from, machine, remote := strings.Cut(m.From, "@")
 	if !validSession(from) || remote && !machineName.MatchString(machine) {
@@ -292,14 +340,10 @@ func (m Message) check() string {
 	return ""
 }
 
+// validSession answers whether name is a mail name as it is: what MailName makes of it is itself.
+// One rule for the relay and the scripts, so no folder is made that no session is told about.
 func validSession(name string) bool {
-	if name == "" || len(name) > maxName || strings.TrimSpace(name) != name {
-		return false
-	}
-	if strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\@`) || strings.Contains(name, "..") || strings.Contains(name, "--") {
-		return false
-	}
-	return !strings.ContainsFunc(name, unicode.IsControl)
+	return name != "" && mailwake.MailName(name) == name
 }
 
 // deliver writes the message into the session's inbox: a private folder and file, written to a
