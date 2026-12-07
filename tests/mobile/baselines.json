@@ -6,20 +6,20 @@
   },
   "baselines": [
     {
-      "name": "0.25.8-rc.12",
-      "version": "0.25.8-rc.12",
-      "assets": 509,
-      "sourceRelease": "v0.25.8-rc.12",
-      "sourceCommit": "bae2084627baa2535332e61a77faf2db65b2baae",
-      "archive": "herdr-mobile-relay_0.25.8-rc.12_linux_amd64.tar.gz",
-      "url": "https://github.com/nel349/herdr-mobile-relay/releases/download/v0.25.8-rc.12/herdr-mobile-relay_0.25.8-rc.12_linux_amd64.tar.gz",
-      "archiveSha256": "98aa990e4997ba1ee487bdef0f8dac463b220316b028b7eab138cd58b89cce89",
-      "webHash": "c3bdc040adf5d846993301f297f32f083fe229c1f7947e47e86b4851b8aa87f8",
-      "revision": "bae2084627baa2535332e61a77faf2db65b2baae",
-      "entry": "/builds/0.25.8-rc.12-509-75c5e406cc8db795/index.html",
-      "script": "/assets/app-80b210c6a743e1889a738b6a0fee84ebfa292a596093e7b9142adcb9f5b1600e.js",
+      "name": "0.25.8-rc.13",
+      "version": "0.25.8-rc.13",
+      "assets": 510,
+      "sourceRelease": "v0.25.8-rc.13",
+      "sourceCommit": "5bd9b06802845e1e679b60d9dff49be134bf537b",
+      "archive": "herdr-mobile-relay_0.25.8-rc.13_linux_amd64.tar.gz",
+      "url": "https://github.com/nel349/herdr-mobile-relay/releases/download/v0.25.8-rc.13/herdr-mobile-relay_0.25.8-rc.13_linux_amd64.tar.gz",
+      "archiveSha256": "77a29aba11f8d529d102df44a717b68c0008257b3ab3f4adc358f8a190f160cc",
+      "webHash": "c468edbd4aec3e29f962625087dd3a81d85687c841eacdda8e19f826dd3b7e71",
+      "revision": "5bd9b06802845e1e679b60d9dff49be134bf537b",
+      "entry": "/builds/0.25.8-rc.13-510-ed29a30ddce3957b/index.html",
+      "script": "/assets/app-8592acede52dcdfaaab750a4eca2346787da51f535b673b9068840171222ab49.js",
       "style": "/assets/app-b43b657a15ca3aad8c8181eab513263693022eab31dd59f37c875541b4f131c8.css",
-      "build": "75c5e406cc8db7954eb05594e82d6cea4e13d54219882cbd19c4fc8139cccad3"
+      "build": "ed29a30ddce3957bb2e80591e5febfc70f93fd5bc38189bc30d439d17efbc327"
     },
     {
       "name": "0.25.8-rc.11",

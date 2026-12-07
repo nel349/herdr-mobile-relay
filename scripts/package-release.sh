@@ -40,6 +40,14 @@ command -v tar >/dev/null 2>&1 || {
     echo "tar is required on the release builder" >&2
     exit 1
 }
+# macOS tar (bsdtar) stores extended attributes such as com.apple.provenance as AppleDouble
+# "._" files, which a Linux tar extracts as real files: v0.25.8-rc.12 shipped 93 of them, and its
+# web tree no longer matched its own manifest's hash. Leave Mac metadata out on every builder.
+export COPYFILE_DISABLE=1
+RELEASE_TAR_FLAGS=""
+if tar --version 2>/dev/null | grep -q bsdtar; then
+    RELEASE_TAR_FLAGS="--no-mac-metadata --no-xattrs --no-fflags --no-acls"
+fi
 
 mkdir -p "$OUTPUT_DIR"
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-release.XXXXXX")
@@ -108,7 +116,8 @@ for TARGET in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     "$WORK_DIR/release-tool" release-manifest "$STAGE" "$VERSION" "$REVISION" "$TARGET" >/dev/null
     # This host tool cannot execute cross-built binaries; native CI verifies each extracted executable.
     "$WORK_DIR/release-tool" verify-release --allow-cross-target --target "$TARGET" "$STAGE" >/dev/null
-    tar -C "$STAGE" -czf "$OUTPUT_DIR/$ARCHIVE" .
+    # shellcheck disable=SC2086 # the flags are words, split on purpose
+    tar $RELEASE_TAR_FLAGS -C "$STAGE" -czf "$OUTPUT_DIR/$ARCHIVE" .
 done
 
 CHECKSUMS="$OUTPUT_DIR/checksums.txt"
