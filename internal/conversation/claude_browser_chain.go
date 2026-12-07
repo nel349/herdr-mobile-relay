@@ -46,6 +46,9 @@ type claudeChainLineageIdentity struct {
 }
 
 type claudeChainContext struct {
+	// retired marks a context whose lineage was reset while a request held it: it is never handed
+	// out again, and goes when the last request releases it.
+	retired        bool
 	id             string
 	key            string
 	scopeID        string
@@ -169,6 +172,10 @@ func (b *Browser) readClaudeChainCursorPage(ctx context.Context, request BrowseR
 		return b.claudeChainValidationPendingPage(request.Scope, chainContext, request.Cursor), nil
 	}
 	if lineageFailed {
+		// The refusal tells the phone to open the conversation again. Retire the lineage now, so that
+		// opening again starts a new one instead of being refused by the same failure: kept, it made
+		// the phone open and be refused twenty times a second (Whistle W100, 1 Dec 2026).
+		b.resetClaudeChainScope(chainContext.scopeID)
 		return refusedHistory("a failed evidence compaction of the segment", "segment", segmentIndex), nil
 	}
 	preparedSegment := segmentIndex < len(view.prepared) && view.prepared[segmentIndex]
@@ -1360,12 +1367,18 @@ func (b *Browser) resetClaudeChainScope(scopeID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, chain := range b.chains {
-		if chain.scopeID != scopeID || chain.refs != 0 {
+		if chain.scopeID != scopeID {
 			continue
 		}
-		delete(b.chains, id)
 		if b.chainByKey[chain.key] == id {
 			delete(b.chainByKey, chain.key)
+		}
+		// A context a request still holds stays until released, but is never handed out again:
+		// its snapshot belongs to the lineage being retired.
+		if chain.refs == 0 {
+			delete(b.chains, id)
+		} else {
+			chain.retired = true
 		}
 	}
 	delete(b.chainLineage, scopeID)
@@ -1418,7 +1431,7 @@ func (b *Browser) acquireClaudeChainByID(id string) *claudeChainContext {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	chain := b.chains[id]
-	if chain == nil || b.closing {
+	if chain == nil || chain.retired || b.closing {
 		return nil
 	}
 	if time.Since(chain.lastAccess) >= b.options.CursorTTL && chain.refs == 0 {
@@ -1442,6 +1455,9 @@ func (b *Browser) releaseClaudeChainContext(chain *claudeChainContext) {
 		chain.refs--
 	}
 	chain.lastAccess = time.Now()
+	if chain.retired && chain.refs == 0 && b.chains[chain.id] == chain {
+		delete(b.chains, chain.id)
+	}
 	b.mu.Unlock()
 }
 
