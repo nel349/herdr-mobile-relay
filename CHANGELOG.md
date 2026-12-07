@@ -5,6 +5,19 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.13] - 2026-12-06
+
+### Added
+
+- agent-mail names: a session's mail name is its tab's name with spaces as dashes (the tab "mn cli" is mn-cli), and mail sent to "mn cli" reaches it. Each relay lists the sessions it tells about mail in `~/.agent-mail/.sessions-<instance>`, and the owner's other computers read that list at `GET /mail/names`, accepted only from the owner's own Tailscale account.
+- `agent_start` takes an allowlisted `approval_mode` (auto, bypass), a launch `--model`, and Claude's `--fork-session`; uploaded attachment references are expanded to file paths on the laptop.
+
+### Fixed
+
+- Mail addressed to a name that cannot be a session's mail name (a space no dash can stand for, a leading dash or dot) is refused, instead of waiting in an inbox no session is told about.
+- APNs transition notifications are routed by the pane's raw id.
+- A conversation whose older page is refused after a failed evidence compaction opens again at once: the refusal retires its lineage, so the phone no longer opens and is refused twenty times a second.
+
 ## [0.25.8-rc.12] - 2026-12-06
 
 ### Added
