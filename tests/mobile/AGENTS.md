@@ -5,7 +5,7 @@
 ## Release baselines
 
 - `baselines.json` lists the latest release first and the release before it. The lane upgrades from the first listed release whose web bundle differs from the build under test.
-- After a release, add it first and drop the oldest entry. `archiveSha256` comes from the release's `checksums.txt`. `revision` and `webHash` (`web_hash`) come from `release-manifest.json` in the `linux_amd64` archive. `assets`, `entry`, `build`, `script` and `style` come from `web/version.json` in the same archive. The prepare job checks every value against the downloaded archive.
+- After a release, add it first and drop the oldest entry. On this fork the releases are its own (`nel349/herdr-mobile-relay`, `0.25.8-rc.N`): users upgrade from those, and a web app from before 0.25.8 does not read release-candidate versions. `archiveSha256` comes from the release's `checksums.txt`. `revision` and `webHash` (`web_hash`) come from `release-manifest.json` in the `linux_amd64` archive. `assets`, `entry`, `build`, `script` and `style` come from `web/version.json` in the same archive. The prepare job checks every value against the downloaded archive.
 
 ## Rules
 
