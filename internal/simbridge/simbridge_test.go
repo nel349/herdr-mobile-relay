@@ -53,3 +53,37 @@ func TestEscapeADBInputText(t *testing.T) {
 		t.Fatalf("unexpected escaped text: %q", got)
 	}
 }
+
+func TestAnnexBParserSplitsKeyframesAndDeltaFrames(t *testing.T) {
+	sc := []byte{0, 0, 0, 1}
+	sps := []byte{0x67, 0x42, 0x00, 0x1e}
+	pps := []byte{0x68, 0xce, 0x38, 0x80}
+	idr := []byte{0x65, 0x88, 0x84, 0x21}
+	pframe := []byte{0x41, 0x9a, 0x24, 0x6c}
+
+	var stream []byte
+	stream = append(stream, sc...)
+	stream = append(stream, sps...)
+	stream = append(stream, sc...)
+	stream = append(stream, pps...)
+	stream = append(stream, sc...)
+	stream = append(stream, idr...)
+	stream = append(stream, sc...)
+	stream = append(stream, pframe...)
+
+	var got []VideoChunk
+	parser := &AnnexBParser{}
+	parser.Push(stream[:11], func(c VideoChunk) { got = append(got, c) })
+	parser.Push(stream[11:], func(c VideoChunk) { got = append(got, c) })
+	parser.Flush(func(c VideoChunk) { got = append(got, c) })
+
+	if len(got) != 2 {
+		t.Fatalf("expected 2 access units (IDR + P), got %d", len(got))
+	}
+	if !got[0].Keyframe {
+		t.Fatalf("expected first AU to be keyframe")
+	}
+	if got[1].Keyframe {
+		t.Fatalf("expected second AU to be delta frame")
+	}
+}

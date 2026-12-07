@@ -3,6 +3,9 @@ import ObjectiveC
 import IOSurface
 import CoreImage
 import CoreGraphics
+import CoreMedia
+import CoreVideo
+import VideoToolbox
 
 // Persistent JSON-lines bridge for booted macOS iOS Simulators.
 // Uses Xcode's CoreSimulator IOSurface framebuffer (~2-4ms/frame, zero Screen Recording prompt)
@@ -342,6 +345,168 @@ private final class SimBridge {
         max(0.0, min(1.0, v))
     }
 
+    /// Streams hardware-encoded Annex-B H.264 NAL units from a booted simulator's IOSurface
+    /// directly to stdout using Apple VideoToolbox (zero Screen Recording prompt, ~30 fps active,
+    /// ~0% CPU when idle).
+    func streamH264(udid: String, maxWidth: Int, fps: Int, bitrate: Int) -> Int32 {
+        guard let dev = findBooted(udid: udid), let initialSurf = framebufferSurface(for: dev) else {
+            FileHandle.standardError.write(Data("simulator not found or framebuffer unavailable\n".utf8))
+            return 2
+        }
+        let natW = IOSurfaceGetWidth(initialSurf)
+        let natH = IOSurfaceGetHeight(initialSurf)
+        let targetW = max(160, (min(natW, maxWidth) / 2) * 2)
+        let targetH = max(160, (Int((Double(natH) * Double(targetW) / Double(natW)).rounded()) / 2) * 2)
+
+        var sessionOpt: VTCompressionSession?
+        let outCallback: VTCompressionOutputCallback = { _, _, status, _, sampleBuffer in
+            guard status == noErr, let sb = sampleBuffer else { return }
+            SimBridge.emitAnnexB(sampleBuffer: sb)
+        }
+        let createStatus = VTCompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            width: Int32(targetW),
+            height: Int32(targetH),
+            codecType: kCMVideoCodecType_H264,
+            encoderSpecification: nil,
+            imageBufferAttributes: nil,
+            compressedDataAllocator: nil,
+            outputCallback: outCallback,
+            refcon: nil,
+            compressionSessionOut: &sessionOpt
+        )
+        guard createStatus == noErr, let session = sessionOpt else {
+            FileHandle.standardError.write(Data("VTCompressionSessionCreate failed: \(createStatus)\n".utf8))
+            return 3
+        }
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(30, fps * 2)))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+        VTCompressionSessionPrepareToEncodeFrames(session)
+
+        var pbOpt: CVPixelBuffer?
+        let pbAttrs: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
+        ]
+        CVPixelBufferCreate(kCFAllocatorDefault, targetW, targetH, kCVPixelFormatType_32BGRA, pbAttrs as CFDictionary, &pbOpt)
+        guard let pixelBuffer = pbOpt else {
+            FileHandle.standardError.write(Data("CVPixelBufferCreate failed\n".utf8))
+            return 4
+        }
+
+        let clampedFps = max(5, min(60, fps))
+        let frameIntervalUs = useconds_t(1_000_000 / clampedFps)
+        var lastHash = ""
+        var frameIndex: Int64 = 0
+        var idleTicks = 0
+        let scaleX = Double(targetW) / Double(natW)
+        let scaleY = Double(targetH) / Double(natH)
+        let transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
+
+        while true {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            guard let liveDev = findBooted(udid: udid), let surf = framebufferSurface(for: liveDev) else {
+                break
+            }
+            let hash = fastSurfaceHash(surf)
+            // Always emit the first 2 frames immediately so decoder displays without waiting,
+            // then only encode on pixel change (plus a periodic keepalive every ~4s).
+            let shouldEncode = (frameIndex < 2) || (hash != lastHash) || (idleTicks >= clampedFps * 4)
+            if shouldEncode {
+                lastHash = hash
+                idleTicks = 0
+                autoreleasepool {
+                    let ciImg = CIImage(ioSurface: surf).transformed(by: transform)
+                    ciContext.render(ciImg, to: pixelBuffer, bounds: CGRect(x: 0, y: 0, width: targetW, height: targetH), colorSpace: colorSpace)
+                    let pts = CMTime(value: frameIndex, timescale: Int32(clampedFps))
+                    let dur = CMTime(value: 1, timescale: Int32(clampedFps))
+                    var props: [CFString: Any]? = nil
+                    if frameIndex == 0 {
+                        props = [kVTEncodeFrameOptionKey_ForceKeyFrame: true]
+                    }
+                    VTCompressionSessionEncodeFrame(
+                        session,
+                        imageBuffer: pixelBuffer,
+                        presentationTimeStamp: pts,
+                        duration: dur,
+                        frameProperties: props as CFDictionary?,
+                        sourceFrameRefcon: nil,
+                        infoFlagsOut: nil
+                    )
+                    frameIndex += 1
+                }
+            } else {
+                idleTicks += 1
+            }
+            let elapsedUs = useconds_t(max(0.0, (CFAbsoluteTimeGetCurrent() - t0) * 1_000_000.0))
+            if elapsedUs < frameIntervalUs {
+                usleep(frameIntervalUs - elapsedUs)
+            }
+        }
+        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+        VTCompressionSessionInvalidate(session)
+        return 0
+    }
+
+    private static let startCode = Data([0x00, 0x00, 0x00, 0x01])
+
+    private static func emitAnnexB(sampleBuffer: CMSampleBuffer) {
+        var out = Data()
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]]
+        let isNotSync = (attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false
+        let isKeyframe = !isNotSync
+
+        if isKeyframe, let fmt = CMSampleBufferGetFormatDescription(sampleBuffer) {
+            var spsPtr: UnsafePointer<UInt8>?
+            var spsLen: Int = 0
+            var ppsPtr: UnsafePointer<UInt8>?
+            var ppsLen: Int = 0
+            if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: 0, parameterSetPointerOut: &spsPtr, parameterSetSizeOut: &spsLen, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
+               let spsPtr, spsLen > 0 {
+                out.append(startCode)
+                out.append(spsPtr, count: spsLen)
+            }
+            if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: 1, parameterSetPointerOut: &ppsPtr, parameterSetSizeOut: &ppsLen, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
+               let ppsPtr, ppsLen > 0 {
+                out.append(startCode)
+                out.append(ppsPtr, count: ppsLen)
+            }
+        }
+
+        guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
+        var totalLen = 0
+        var dataPtr: UnsafeMutablePointer<Int8>?
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &totalLen, dataPointerOut: &dataPtr) == kCMBlockBufferNoErr,
+              let base = dataPtr else { return }
+
+        var offset = 0
+        while offset + 4 <= totalLen {
+            var nalLen: UInt32 = 0
+            memcpy(&nalLen, base.advanced(by: offset), 4)
+            nalLen = CFSwapInt32BigToHost(nalLen)
+            offset += 4
+            let n = Int(nalLen)
+            if n <= 0 || offset + n > totalLen { break }
+            out.append(startCode)
+            base.advanced(by: offset).withMemoryRebound(to: UInt8.self, capacity: n) { u8 in
+                out.append(u8, count: n)
+            }
+            offset += n
+        }
+        if !out.isEmpty {
+            let written = out.withUnsafeBytes { rawBuf -> Int in
+                guard let ptr = rawBuf.baseAddress else { return -1 }
+                return Darwin.write(STDOUT_FILENO, ptr, rawBuf.count)
+            }
+            if written <= 0 { exit(0) }
+        }
+    }
+
     private func usbHidForChar(_ ch: Character) -> (UInt32, Bool)? {
         switch ch {
         case "a"..."z":
@@ -402,6 +567,24 @@ private func writeJSON(_ dict: [String: Any]) {
 guard let bridge = SimBridge() else {
     writeJSON(["ok": false, "error": "failed to initialize CoreSimulator/SimulatorKit bridge"])
     exit(1)
+}
+
+// Optional CLI mode: `herdr-sim-bridge --stream <udid> [--width 540] [--fps 30] [--bitrate 2000000]`
+let args = CommandLine.arguments
+if let idx = args.firstIndex(of: "--stream"), idx + 1 < args.count {
+    signal(SIGPIPE, SIG_IGN)
+    let udid = args[idx + 1]
+    func intArg(_ flag: String, default def: Int) -> Int {
+        if let i = args.firstIndex(of: flag), i + 1 < args.count, let v = Int(args[i + 1]) { return v }
+        return def
+    }
+    let rc = bridge.streamH264(
+        udid: udid,
+        maxWidth: intArg("--width", default: 540),
+        fps: intArg("--fps", default: 30),
+        bitrate: intArg("--bitrate", default: 2_000_000)
+    )
+    exit(rc)
 }
 
 while let line = readLine(strippingNewline: true) {

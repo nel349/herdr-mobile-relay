@@ -161,6 +161,8 @@ var actionCatalog = map[string]ActionMetadata{
 	"sim_devices":                readAction("sim_devices"),
 	"sim_frame":                  readAction("sim_frame"),
 	"sim_input":                  mutateAction("sim_input", false, false),
+	"sim_stream_start":           readAction("sim_stream_start"),
+	"sim_stream_stop":            readAction("sim_stream_stop"),
 	"speak_text":                 readAction("speak_text"),
 	"speech_voice_install":       mutateAction("speech_voice_install", false, true),
 	"speech_voice_remove":        mutateAction("speech_voice_remove", false, true),
@@ -287,6 +289,9 @@ type Inbound struct {
 	Y2                   float64         `json:"y2,omitempty"`
 	DurationMs           int             `json:"duration_ms,omitempty"`
 	Button               string          `json:"button,omitempty"`
+	FPS                  int             `json:"fps,omitempty"`
+	Bitrate              int             `json:"bitrate,omitempty"`
+	StreamID             string          `json:"stream_id,omitempty"`
 }
 
 func DecodeMap(raw map[string]any) (Inbound, error) {

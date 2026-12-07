@@ -127,6 +127,8 @@ type Server struct {
 	transitionEnrich func(context.Context, *coordinator.AgentState)
 	sessions         *session.Resolver
 	simM             *simbridge.Manager
+	simStreamsMu     sync.Mutex
+	simStreams       map[string]*activeSimStream
 	historyM         *history.Manager
 	conversationM    *conversation.Reader
 	conversationB    *conversation.Browser
@@ -355,6 +357,7 @@ func New(cfg *config.Config, version, revision string, logger *slog.Logger) *Ser
 		herdrStarter:        herdrStarter,
 		paneSizeM:           paneSizeM,
 		simM:                simbridge.NewManager(home),
+		simStreams:          make(map[string]*activeSimStream),
 		profiles:            profResolver,
 		sessions:            sessResolver,
 		historyM:            histManager,
@@ -800,6 +803,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.hub.SetOnDisconnect(func(client *transport.ClientConn) {
 		s.stopConversationFeed(client.ID(), "")
 		s.stopPaneWatch(client.ID(), "")
+		s.stopSimStream(client.ID(), "")
 		if identity, authenticated := client.Identity(); authenticated && s.pushM != nil {
 			s.pushM.SetViewedPane(identity.DeviceID, nil)
 		}
@@ -1444,6 +1448,10 @@ func (s *Server) Run(ctx context.Context) error {
 			s.handleSimFrame(commandCtx, client, inbound)
 		case "sim_input":
 			s.handleSimInput(commandCtx, client, inbound)
+		case "sim_stream_start":
+			s.handleSimStreamStart(ctx, client, inbound)
+		case "sim_stream_stop":
+			s.handleSimStreamStop(client, inbound)
 		default:
 			if err := s.expandPromptAttachmentReferences(action, msg, inbound.Target); err != nil {
 				result := &coordinator.CommandResult{
@@ -1670,6 +1678,7 @@ func (s *Server) Run(ctx context.Context) error {
 		s.hybrid.close()
 	}
 	if s.simM != nil {
+		s.stopAllSimStreams()
 		s.simM.Close()
 	}
 	if s.udp != nil {
@@ -1795,7 +1804,7 @@ func (s *Server) effectiveCapabilitiesFor(herdrStatus herdr.ServerStatus) []stri
 	}
 	capabilities = append(capabilities, "agent_start_model", "agent_start_fork", "agent_start_approval_mode")
 	if s.simM != nil && s.simM.Available() {
-		capabilities = append(capabilities, "sim_bridge")
+		capabilities = append(capabilities, "sim_bridge", "sim_bridge_h264")
 	}
 	if s.clipboardRead != nil {
 		capabilities = append(capabilities, protocol.AgentResponseCopyCapability)
