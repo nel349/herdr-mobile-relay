@@ -5,6 +5,16 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.14] - 2026-12-06
+
+### Added
+
+- agent-mail: a session in a Herdr session that has no relay of its own is told about its mail too, and listed in `~/.agent-mail/.sessions-<instance>` and at `GET /mail/names`. Each relay names its own Herdr session on the first line of its list; of the relays that do, the one whose list sorts first takes the Herdr sessions none has, so each session is told by one relay. Sessions an older relay lists are left to it.
+
+### Fixed
+
+- Release archives built on a Mac no longer carry macOS metadata: v0.25.8-rc.12's Linux archives held 93 AppleDouble `._` files, so its web tree did not match its own manifest's hash.
+
 ## [0.25.8-rc.13] - 2026-12-06
 
 ### Added
