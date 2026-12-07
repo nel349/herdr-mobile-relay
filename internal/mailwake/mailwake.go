@@ -63,6 +63,9 @@ type Options struct {
 	Type func(ctx context.Context, paneID, requestID, text string) error
 	// Instance names this relay, so two relays on one computer keep markers of their own.
 	Instance string
+	// Herdr is the socket of the relay's own Herdr session. Its List says so, so the other relays
+	// know which Herdr sessions are taken (see Covers).
+	Herdr string
 	// Now is the clock; time.Now when nil.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -329,6 +332,9 @@ func (w *Waker) list(agents []Agent, now time.Time) {
 		lines = append(lines, strings.Join([]string{name, oneField(agent.Kind), oneField(agent.Folder)}, "\t"))
 	}
 	sort.Strings(lines)
+	if w.opts.Herdr != "" {
+		lines = append([]string{herdrHeader + w.opts.Herdr}, lines...)
+	}
 	content := strings.Join(lines, "\n")
 	if len(lines) > 0 {
 		content += "\n"
@@ -351,6 +357,95 @@ func (w *Waker) list(agents []Agent, now time.Time) {
 
 func oneField(value string) string {
 	return strings.Join(strings.Fields(value), " ")
+}
+
+// herdrHeader starts the List's first line, which names the relay's own Herdr session by its
+// socket. It holds no tab, so readers that take lines of three tab-separated fields skip it.
+const herdrHeader = "# herdr "
+
+// Covers answers whether this relay tells the sessions of the Herdr session at socket: its own,
+// or one no running relay has as its own, when this relay is the one that takes those. Of the
+// relays that name their Herdr session in a fresh List, the one whose List sorts first takes them,
+// so each session is told by one relay only (6 Dec 2026: build-club-1, in a Herdr session with no
+// relay, was never told of its mail).
+func (w *Waker) Covers(socket string, now time.Time) bool {
+	if socket == "" {
+		return false
+	}
+	if sameSocket(socket, w.opts.Herdr) {
+		return true
+	}
+	mine := w.listName()
+	first := mine
+	files, _ := filepath.Glob(filepath.Join(w.opts.Root, List+"*"))
+	for _, file := range files {
+		if file == mine || strings.HasSuffix(file, ".tmp") {
+			continue
+		}
+		info, err := os.Stat(file)
+		if err != nil || now.Sub(info.ModTime()) >= MarkerFresh {
+			continue
+		}
+		own, ok := listHerdr(file)
+		if !ok {
+			continue
+		}
+		if sameSocket(own, socket) {
+			return false
+		}
+		if file < first {
+			first = file
+		}
+	}
+	return first == mine
+}
+
+// ListedElsewhere answers the mail names, lowercased, that another running relay on this computer
+// lists: that relay tells them. A relay from before Covers (rc.13 and older) names no Herdr session
+// in its List, so its Herdr session looks like one without a relay; leaving the sessions it lists
+// to it keeps them from being told twice.
+func (w *Waker) ListedElsewhere(now time.Time) map[string]bool {
+	listed := map[string]bool{}
+	mine := w.listName()
+	files, _ := filepath.Glob(filepath.Join(w.opts.Root, List+"*"))
+	for _, file := range files {
+		if file == mine || strings.HasSuffix(file, ".tmp") {
+			continue
+		}
+		info, err := os.Stat(file)
+		if err != nil || now.Sub(info.ModTime()) >= MarkerFresh {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if fields := strings.Split(line, "\t"); len(fields) == 3 && fields[0] != "" {
+				listed[strings.ToLower(fields[0])] = true
+			}
+		}
+	}
+	return listed
+}
+
+// listHerdr reads the Herdr socket a List names on its first line.
+func listHerdr(file string) (string, bool) {
+	handle, err := os.Open(file)
+	if err != nil {
+		return "", false
+	}
+	defer handle.Close()
+	line, err := bufio.NewReader(handle).ReadString('\n')
+	if err != nil && line == "" {
+		return "", false
+	}
+	socket, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), herdrHeader)
+	return socket, ok && socket != ""
+}
+
+func sameSocket(a, b string) bool {
+	return a != "" && b != "" && filepath.Clean(a) == filepath.Clean(b)
 }
 
 // Named is a session one of this computer's relays can tell about mail.

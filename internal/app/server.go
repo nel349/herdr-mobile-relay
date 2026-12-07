@@ -3908,9 +3908,12 @@ func (s *Server) storePhoneAppOrigin(raw string) error {
 // prompt, through the same path as a message sent from the phone.
 func (s *Server) mailWaker() *mailwake.Waker {
 	mail := agentmail.DefaultOptions(nil, s.logger)
-	return mailwake.New(mailwake.Options{
+	others := newOtherHerdr(s.cfg.HerdrBin, s.cfg.SocketPath, s.logger)
+	var waker *mailwake.Waker
+	waker = mailwake.New(mailwake.Options{
 		Root:     mail.Root,
 		Instance: s.cfg.InstanceID,
+		Herdr:    s.cfg.SocketPath,
 		Off: func() bool {
 			_, err := os.Stat(mail.OffFlag)
 			return err == nil
@@ -3926,15 +3929,24 @@ func (s *Server) mailWaker() *mailwake.Waker {
 					Tab: agent.TabLabel, Folder: agent.Project,
 					Also: []string{agent.Name, agent.SessionName}, Status: agent.Status})
 			}
-			return agents
+			// The sessions of Herdr sessions with no relay of their own, when this relay takes them.
+			now := time.Now()
+			covers := func(socket string) bool { return waker.Covers(socket, now) }
+			return append(agents, others.agents(context.Background(), covers, waker.ListedElsewhere(now))...)
 		},
 		Screen: func(ctx context.Context, paneID string) (string, error) {
+			if socket, pane, ok := otherPane(paneID); ok {
+				return others.screen(ctx, socket, pane)
+			}
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			read, err := s.herdrC.ReadPaneVisible(ctx, paneID, 80, "ansi")
 			return string(read.Content), err
 		},
 		Type: func(ctx context.Context, paneID, requestID, text string) error {
+			if socket, pane, ok := otherPane(paneID); ok {
+				return others.prompt(ctx, socket, pane, text)
+			}
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			result := s.dispatcher.Handle(ctx, map[string]any{"type": "submit_prompt", "pane_id": paneID, "request_id": requestID, "text": text})
@@ -3948,6 +3960,7 @@ func (s *Server) mailWaker() *mailwake.Waker {
 		},
 		Logger: s.logger,
 	})
+	return waker
 }
 
 // shownName is the name the phone shows for a session: its name, else its tab's label, its

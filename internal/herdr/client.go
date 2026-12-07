@@ -610,6 +610,33 @@ func (c *Client) TabList(ctx context.Context) ([]Tab, error) {
 	return *result.Tabs, nil
 }
 
+// Session is one of the computer's Herdr sessions, as `herdr session list --json` gives it.
+type Session struct {
+	Name       string `json:"name"`
+	Default    bool   `json:"default"`
+	Running    bool   `json:"running"`
+	SocketPath string `json:"socket_path"`
+}
+
+// SessionList lists every Herdr session on this computer, running or not: the agent-mail waker
+// reaches the sessions of the ones that have no relay of their own.
+func (c *Client) SessionList(ctx context.Context) ([]Session, error) {
+	out, err := c.runCommand(ctx, "session", "list", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Sessions *[]Session `json:"sessions"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil {
+		return nil, fmt.Errorf("herdr session list: malformed JSON: %w", err)
+	}
+	if result.Sessions == nil {
+		return nil, errors.New("herdr session list: no sessions in the answer")
+	}
+	return *result.Sessions, nil
+}
+
 func (c *Client) TabRename(ctx context.Context, tabID, label string) error {
 	if _, err := c.runCommand(ctx, "tab", "rename", tabID, label); err != nil {
 		return fmt.Errorf("herdr tab rename: %w", err)

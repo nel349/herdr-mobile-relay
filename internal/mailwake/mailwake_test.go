@@ -611,3 +611,82 @@ func TestTheListNamesEverySessionARelayCanTell(t *testing.T) {
 		t.Fatal("one relay's list must not take another's")
 	}
 }
+
+// Each Herdr session on a computer is told by one relay: its own, or, for a Herdr session with no
+// relay of its own, the one relay whose List sorts first (6 Dec 2026: build-club-1, in the Herdr
+// session midnightDev, which had no relay, was never told of its mail).
+func TestEachHerdrSessionIsToldByOneRelay(t *testing.T) {
+	h := newHarness(t)
+	relay := func(instance, socket string) *Waker {
+		return New(Options{Root: h.root, Instance: instance, Herdr: socket, Agents: func() []Agent { return nil },
+			Screen: func(context.Context, string) (string, error) { return "", errors.New("none") },
+			Type:   func(context.Context, string, string, string) error { return nil },
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	}
+	main := relay("aaaa", "/herdr/default/herdr.sock")
+	paired := relay("bbbb", "/herdr/sessions/antigravity/herdr.sock")
+	main.Tick(context.Background())
+	paired.Tick(context.Background())
+	if first := readList(t, filepath.Join(h.root, List+"-aaaa")); !strings.HasPrefix(first, "# herdr /herdr/default/herdr.sock\n") {
+		t.Fatalf("a relay's List should name its Herdr session first: %q", first)
+	}
+	now := time.Now()
+	orphan := "/herdr/sessions/midnightDev/herdr.sock"
+	for _, check := range []struct {
+		what  string
+		relay *Waker
+		sock  string
+		want  bool
+	}{
+		{"a relay tells its own Herdr session", main, "/herdr/default/herdr.sock", true},
+		{"the relay sorting second tells its own too", paired, "/herdr/sessions/antigravity/herdr.sock", true},
+		{"the other relay's own is not this one's", main, "/herdr/sessions/antigravity/herdr.sock", false},
+		{"nor this one's the other's", paired, "/herdr/default/herdr.sock", false},
+		{"a Herdr session without a relay goes to the relay sorting first", main, orphan, true},
+		{"and to no other", paired, orphan, false},
+		{"the same socket written another way is the same", main, "/herdr/default//herdr.sock", true},
+		{"no socket is nobody's", main, "", false},
+	} {
+		if got := check.relay.Covers(check.sock, now); got != check.want {
+			t.Errorf("%s: Covers(%q) = %v", check.what, check.sock, got)
+		}
+	}
+
+	// The relay that took it stops: once its List is stale, the other takes the orphan, and the
+	// stopped relay's own Herdr session too, since no running relay has it now.
+	later := now.Add(2 * MarkerFresh)
+	if err := os.Chtimes(filepath.Join(h.root, List+"-bbbb"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if !paired.Covers(orphan, later) || !paired.Covers("/herdr/default/herdr.sock", later) {
+		t.Fatal("with the first relay stopped, the other should take its Herdr sessions")
+	}
+
+	// A relay from before this (its List names no Herdr session) claims nothing.
+	if err := os.WriteFile(filepath.Join(h.root, List+"-0000"), []byte("old-one\tclaude\tx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !main.Covers(orphan, now) {
+		t.Fatal("a List without a Herdr line must not take the orphan from the relay that has it")
+	}
+	if got := Names(h.root, now); len(got) != 1 || got[0].Name != "old-one" {
+		t.Fatalf("the Herdr line is not a session: %+v", got)
+	}
+
+	// The sessions that old relay lists are its own to tell, so the relay covering Herdr sessions
+	// without a relay leaves them; its own List is not someone else's.
+	if err := os.WriteFile(filepath.Join(h.root, List+"-aaaa"), []byte("# herdr /herdr/default/herdr.sock\nmine\tclaude\tx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listed := main.ListedElsewhere(now)
+	if !listed["old-one"] || listed["mine"] || listed["# herdr /herdr/default/herdr.sock"] || len(listed) != 1 {
+		t.Fatalf("ListedElsewhere = %v, want only old-one", listed)
+	}
+	stale := now.Add(-2 * MarkerFresh)
+	if err := os.Chtimes(filepath.Join(h.root, List+"-0000"), stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if listed := main.ListedElsewhere(now); len(listed) != 0 {
+		t.Fatalf("a stopped relay's List still holds sessions back: %v", listed)
+	}
+}
