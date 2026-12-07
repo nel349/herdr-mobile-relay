@@ -26,7 +26,7 @@ func (s *Server) validateUploadTarget(target protocol.TargetRef) error {
 }
 func (s *Server) expandPromptAttachmentReferences(action string, message map[string]any, target *protocol.TargetRef) error {
 	switch action {
-	case "send_text", "submit_prompt":
+	case "send_text", "submit_prompt", "agent_start":
 	default:
 		return nil
 	}
@@ -41,10 +41,21 @@ func (s *Server) expandPromptAttachmentReferences(action string, message map[str
 			if !found || !validAttachmentReference(ref) {
 				continue
 			}
-			if target == nil || s.uploadM == nil {
+			if s.uploadM == nil {
 				return &upload.Error{Code: "attachment_reference_invalid"}
 			}
-			attachment, err := s.uploadM.Resolve(*target, ref)
+			var (
+				attachment upload.Attachment
+				err        error
+			)
+			if action == "agent_start" {
+				attachment, err = s.uploadM.ResolveForStart(ref)
+			} else {
+				if target == nil {
+					return &upload.Error{Code: "attachment_reference_invalid"}
+				}
+				attachment, err = s.uploadM.Resolve(*target, ref)
+			}
 			if err != nil {
 				return &upload.Error{Code: "attachment_reference_invalid"}
 			}

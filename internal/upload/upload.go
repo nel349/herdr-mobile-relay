@@ -598,6 +598,17 @@ func (m *Manager) Cancel(target protocol.TargetRef, uploadID string) error {
 }
 
 func (m *Manager) Resolve(target protocol.TargetRef, ref string) (Attachment, error) {
+	return m.resolve(ref, &target)
+}
+
+// ResolveForStart resolves an uploaded attachment by reference during `agent_start`,
+// when the destination pane does not exist yet (e.g. a branched session carrying
+// `branch-context.md` or `branch-full.md` uploaded from the source session).
+func (m *Manager) ResolveForStart(ref string) (Attachment, error) {
+	return m.resolve(ref, nil)
+}
+
+func (m *Manager) resolve(ref string, target *protocol.TargetRef) (Attachment, error) {
 	m.Cleanup()
 	m.attachmentMu.Lock()
 	defer m.attachmentMu.Unlock()
@@ -607,7 +618,7 @@ func (m *Manager) Resolve(target protocol.TargetRef, ref string) (Attachment, er
 	if !ok {
 		return Attachment{}, failure("attachment_not_found", nil)
 	}
-	if !attachmentTargetMatches(record, target) {
+	if target != nil && !attachmentTargetMatches(record, *target) {
 		return Attachment{}, failure("attachment_scope_mismatch", nil)
 	}
 	file, info, err := m.openAttachmentLocked(record)
