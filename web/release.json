@@ -1,23 +1,23 @@
 {
   "schema": 1,
-  "version": "0.25.8-rc.19",
-  "assets": 517,
-  "build": "0015fb803399a8bebd6a3dbd66f4ede17d416e5d4689363df46c725b801f1008",
-  "entry": "/builds/0.25.8-rc.19-517-0015fb803399a8be/index.html",
+  "version": "0.25.8-rc.20",
+  "assets": 518,
+  "build": "43d0a9a02ba73acc2e94814f78d20a24fcfd6a1e434671e5850502862f794024",
+  "entry": "/builds/0.25.8-rc.20-518-43d0a9a02ba73acc/index.html",
   "files": {
     "entry": {
-      "path": "builds/0.25.8-rc.19-517-0015fb803399a8be/index.html",
-      "sha256": "7bd41748a9a54af8014b4ea85af78621c1808f0024d8bdddd8cc5dc5bd9d3fca",
-      "integrity": "sha256-e9QXSKmlSvgBS06oWveGIcGAjwAk2L3d2Mxdxb2dP8o=",
-      "brotli_sha256": "5397ab8b598dc1b1894a571120dcbdabc33dc09f1f01dded861a33e9ccc7f857",
-      "brotli_integrity": "sha256-U5eri1mNwbGJSlcRINy9q8M9wJ8fAd3thhoz6czH+Fc="
+      "path": "builds/0.25.8-rc.20-518-43d0a9a02ba73acc/index.html",
+      "sha256": "16ad2bc8c87c783d715dcafae42b8593ebdccc7a678d4108489663e2a04db290",
+      "integrity": "sha256-Fq0ryMh8eD1xXcr65CuFk+vczHpnjUEISJZj4qBNspA=",
+      "brotli_sha256": "1c24e1874c09c3a1277c293e7567bf6225078e8802b64acf6a43c334a25c06df",
+      "brotli_integrity": "sha256-HCThh0wJw6EnfCk+dWe/YiUHjogCtkrPakPDNKJcBt8="
     },
     "javascript": {
-      "path": "assets/app-942087afec3f5029b9185ea4797869c765ba399a7838f4d324011a34c1bfba70.js",
-      "sha256": "942087afec3f5029b9185ea4797869c765ba399a7838f4d324011a34c1bfba70",
-      "integrity": "sha256-lCCHr+w/UCm5GF6keXhpx2W6OZp4OPTTJAEaNMG/unA=",
-      "brotli_sha256": "ca19eab1c5214ffb99f339f8ff5c14ad7cb2539e6cea1b202ed845a5c4722d9e",
-      "brotli_integrity": "sha256-yhnqscUhT/uZ8zn4/1wUrXyyU55s6hsgLthFpcRyLZ4="
+      "path": "assets/app-7509e99113d92fb68fd85e697cc68793e8b97a86f7b2f3c53732cabab886a25c.js",
+      "sha256": "7509e99113d92fb68fd85e697cc68793e8b97a86f7b2f3c53732cabab886a25c",
+      "integrity": "sha256-dQnpkRPZL7aP2F5pfMaHk+i5eob3svPFNzLKuriGolw=",
+      "brotli_sha256": "ced2ea61adddac7a892c4c700fdad72c4f0833207a2347062ffdab9cdff857d6",
+      "brotli_integrity": "sha256-ztLqYa3drHqJLExwD9rXLE8IMyB6I0cGL/2rnN/4V9Y="
     },
     "stylesheet": {
       "path": "assets/app-b43b657a15ca3aad8c8181eab513263693022eab31dd59f37c875541b4f131c8.css",
