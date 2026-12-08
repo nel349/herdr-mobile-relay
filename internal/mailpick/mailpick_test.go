@@ -285,3 +285,41 @@ func TestAPickForAnotherComputerIsPostedToItsRelay(t *testing.T) {
 		t.Fatal("not delivered, it still waits")
 	}
 }
+
+// The pick names the sending session's pane, once the relay knows it, so the phone shows it in
+// that conversation; to another computer the sender is written <address>@<here>.
+func TestAPickNamesItsSendersPane(t *testing.T) {
+	h := newHarness(t, "")
+	known := map[string]string{}
+	var asked []string
+	h.picker.opts.Sender = func(address string) string {
+		asked = append(asked, address)
+		return known[address]
+	}
+	h.request(t, "20261207T180000Z-a1b2c3", local)
+	h.request(t, "20261207T180001Z-a1b2c4", "from: default/whistle-app@macbook\ntried: midnight-city\nwhy: x\nsubject: Far\nmachine: mcbook-old\nurl: https://mcbook-old.tail.ts.net:8442/mail\n")
+	h.picker.Tick()
+	if waiting := h.picker.Waiting(); waiting[0].Pane != "" || waiting[1].Pane != "" {
+		t.Fatalf("no session known yet, panes %q %q", waiting[0].Pane, waiting[1].Pane)
+	}
+	changes := len(h.changes)
+	known["default/whistle-app-agy"] = "w3:p1"
+	known["default/whistle-app"] = "w4:p1"
+	h.picker.Tick()
+	waiting := h.picker.Waiting()
+	if waiting[0].Pane != "w3:p1" || waiting[1].Pane != "w4:p1" {
+		t.Fatalf("panes %q %q, want w3:p1 and w4:p1", waiting[0].Pane, waiting[1].Pane)
+	}
+	if len(h.changes) != changes+1 {
+		t.Fatal("the phone should hear once the sender's session is known")
+	}
+	for _, address := range asked {
+		if strings.Contains(address, "@") {
+			t.Fatalf("asked for %q: the sender is looked up by its address alone", address)
+		}
+	}
+	h.picker.Tick()
+	if len(h.changes) != changes+1 {
+		t.Fatal("a pane already known is not news")
+	}
+}

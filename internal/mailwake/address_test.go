@@ -184,3 +184,31 @@ func TestAnotherRelaysSessionsAreKnownByAddress(t *testing.T) {
 		t.Fatal("a relay from before workspaces lists tech-mod-1 by its name: it tells it")
 	}
 }
+
+// Pane names the session an address belongs to, as of the last look, so the phone can show a
+// message waiting for a pick in the conversation of the session that sent it.
+func TestPaneNamesTheSessionOfAnAddress(t *testing.T) {
+	h := newHarness(t)
+	h.agents = []Agent{
+		{PaneID: "w1:p1", Kind: "claude", Name: "midnight-city", Tab: "midnight-city", Workspace: "default", Status: "idle"},
+		{PaneID: "w2:p1", Kind: "claude", Name: "midnight-city", Tab: "midnight-city", Workspace: "midnightDev", Status: "idle"},
+		{PaneID: "w3:p1", Kind: "agy", Name: "whistle-app-agy", Tab: "whistle app agy", Workspace: "default", Status: "working"},
+	}
+	if pane := h.waker.Pane("default/whistle-app-agy"); pane != "" {
+		t.Fatalf("before any look, Pane = %q, want none", pane)
+	}
+	h.waker.Tick(context.Background())
+	for address, want := range map[string]string{
+		"default/whistle-app-agy":   "w3:p1",
+		"MIDNIGHTDEV/midnight-city": "w2:p1",
+		"default/midnight-city":     "w1:p1",
+		"whistle-app-agy":           "w3:p1",
+		"midnight-city":             "", // two sessions have it
+		"antigravity/midnight-city": "",
+		"not an/address/at all":     "",
+	} {
+		if got := h.waker.Pane(address); got != want {
+			t.Errorf("Pane(%q) = %q, want %q", address, got, want)
+		}
+	}
+}

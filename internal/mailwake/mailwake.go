@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -106,6 +107,24 @@ type Waker struct {
 	// unmatched remembers inboxes already logged as having no single session to tell, so the
 	// log says it once per message rather than every few seconds.
 	unmatched map[string]string
+	// seen is the sessions of the last look, for Pane.
+	seenMu sync.Mutex
+	seen   []Agent
+}
+
+// Pane answers the pane of the one session with the address, as of the last look, or "" when
+// none has it, or more than one.
+func (w *Waker) Pane(address string) string {
+	folder := Folder(address)
+	if folder == "" {
+		return ""
+	}
+	w.seenMu.Lock()
+	defer w.seenMu.Unlock()
+	if agent, ok := match(w.seen, folder); ok {
+		return agent.PaneID
+	}
+	return ""
 }
 
 func New(opts Options) *Waker {
@@ -143,6 +162,9 @@ func (w *Waker) Tick(ctx context.Context) {
 		return
 	}
 	agents := w.opts.Agents()
+	w.seenMu.Lock()
+	w.seen = agents
+	w.seenMu.Unlock()
 	now := w.opts.Now()
 	w.mark(agents, now)
 	w.list(agents, now)

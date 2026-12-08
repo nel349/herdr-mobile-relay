@@ -120,6 +120,7 @@ type Server struct {
 	pushM          *push.Manager
 	apnsM          *push.APNSManager
 	mailPicker     *mailpick.Picker // agent-mail waiting for the owner to pick its session
+	mailWake       *mailwake.Waker  // tells sessions of their mail; knows each one's address
 	transitionPush interface {
 		Send(context.Context, []byte)
 	}
@@ -1637,7 +1638,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	startBackground(func() { s.pruneUploads(ctx) })
 	startBackground(func() { s.writeSupportLoop(ctx) })
-	startBackground(func() { s.mailWaker().Run(ctx) })
+	s.mailWake = s.mailWaker()
+	startBackground(func() { s.mailWake.Run(ctx) })
 	startBackground(func() { s.mailPicker.Run(ctx) })
 	startBackground(func() { s.promptWatchLoop(ctx) })
 	startBackground(func() { s.watchJobStates(ctx) })

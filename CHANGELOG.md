@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.17] - 2026-12-07
+
+### Added
+
+- agent-mail picks name the sending session's pane (`pane`), when it is one of this relay's, so the phone shows the pick in that session's conversation instead of a list of its own.
+
 ## [0.25.8-rc.16] - 2026-12-07
 
 ### Added

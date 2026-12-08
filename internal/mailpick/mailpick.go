@@ -76,7 +76,10 @@ type Pick struct {
 	// Machine is the computer the message is for, "" for this one.
 	Machine string `json:"machine,omitempty"`
 	// Best is the address closest to the one tried, to start on.
-	Best       string      `json:"best,omitempty"`
+	Best string `json:"best,omitempty"`
+	// Pane is the sending session's pane, when it is one of this relay's, so the phone shows the
+	// pick in that session's conversation.
+	Pane       string      `json:"pane,omitempty"`
 	Created    time.Time   `json:"created"`
 	Expires    time.Time   `json:"expires"`
 	Candidates []Candidate `json:"candidates"`
@@ -98,6 +101,8 @@ type Options struct {
 	Arrived func(Pick)
 	// Wakes answers whether a relay here tells the session of a mail folder (mailwake.Wakes).
 	Wakes func(folder string) bool
+	// Sender answers the pane of the session with an address, or "" (mailwake.Waker.Pane).
+	Sender func(address string) string
 	// Client posts mail to another computer's relay.
 	Client *http.Client
 	Now    func() time.Time
@@ -207,6 +212,17 @@ func (p *Picker) Tick() {
 		p.opts.Logger.Info("agent-mail waits for the owner to pick a session", "id", id, "from", pick.From, "tried", pick.Tried)
 	}
 	p.mu.Lock()
+	for _, pick := range p.picks {
+		// Found once the sessions are known: a pick can be claimed before the first look at them.
+		if pick.Pane == "" && p.opts.Sender != nil {
+			// The sender is on this computer; to another one, it is written <address>@<here>.
+			from, _, _ := strings.Cut(pick.From, "@")
+			if pane := p.opts.Sender(from); pane != "" {
+				pick.Pane = pane
+				changed = true
+			}
+		}
+	}
 	for id, pick := range p.picks {
 		if !now.Before(pick.Expires) {
 			_ = os.RemoveAll(pick.dir)

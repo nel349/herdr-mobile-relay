@@ -29,7 +29,14 @@ func (s *Server) newMailPicker() *mailpick.Picker {
 			s.hub.Broadcast(mailPicksMessage(picks))
 		},
 		Arrived: s.notifyMailPick,
-		Logger:  s.logger,
+		// Set before either runs (Run): the sender's session, so the phone shows the pick there.
+		Sender: func(address string) string {
+			if s.mailWake == nil {
+				return ""
+			}
+			return s.mailWake.Pane(address)
+		},
+		Logger: s.logger,
 	})
 }
 
