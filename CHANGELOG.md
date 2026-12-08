@@ -5,6 +5,16 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.19] - 2026-12-08
+
+### Added
+
+- `mail_directory`: every session agent-mail reaches on this computer, as send's directory and a pick list them, each with its pane when it is this relay's, so the phone lists the sessions to send to the way it lists a pick's.
+
+### Changed
+
+- `mail_share` takes the session picked by its address (`choice`), as a pick's answer does, and refuses an address no session has, or two do.
+
 ## [0.25.8-rc.18] - 2026-12-08
 
 ### Added

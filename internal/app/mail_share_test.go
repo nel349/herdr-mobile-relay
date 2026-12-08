@@ -64,3 +64,50 @@ func TestASharedMessageLandsInTheInboxRepliesGoingToTheSource(t *testing.T) {
 		t.Errorf("file name %q does not say who sent it", filepath.Base(inboxes[0]))
 	}
 }
+
+// writeList writes a session list as a relay's mail waker writes it (mailwake.List).
+func writeList(t *testing.T, root, name, content string, at time.Time) {
+	t.Helper()
+	path := filepath.Join(root, ".sessions-"+name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheDirectoryListsEverySessionWithItsPaneWhenOurs(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	writeList(t, root, "a", "# workspace default\nwhistle-app\tclaude\twhistle\nmidnight-city\tclaude\tmidnight-city\n# workspace midnightDev\nmidnight-city\tclaude\tmidnight-city\napi\tclaude\tapi\napi\tcodex\tapi\n", now)
+	writeList(t, root, "old", "# workspace gone\nghost\tclaude\tx\n", now.Add(-time.Hour))
+	ours := map[string]string{"default/whistle-app": "w1:p1", "midnightDev/midnight-city": "w2:p1", "midnightDev/api": "w3:p1"}
+	sessions := Directory(root, now, func(address string) string { return ours[address] })
+	var got []string
+	for _, s := range sessions {
+		pane, _ := s["pane"].(string)
+		got = append(got, s["address"].(string)+"|"+pane+"|"+map[bool]string{true: "clash", false: ""}[s["clash"].(bool)])
+	}
+	want := []string{"default/midnight-city||", "default/whistle-app|w1:p1|", "midnightDev/api||clash", "midnightDev/api||clash", "midnightDev/midnight-city|w2:p1|"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("directory:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if sessions[1]["kind"] != "claude" || sessions[1]["folder"] != "whistle" || sessions[1]["workspace"] != "default" || sessions[1]["name"] != "whistle-app" {
+		t.Errorf("entry = %v", sessions[1])
+	}
+}
+
+func TestOnlyAnAddressOfTheDirectoryThatOneSessionHasTakesASharedMessage(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	writeList(t, root, "a", "# workspace default\nmidnight-city\tclaude\tmc\n# workspace midnightDev\napi\tclaude\tapi\napi\tcodex\tapi\n", now)
+	if to, err := Recipient(root, now, "DEFAULT/Midnight-City"); err != nil || to != "default/midnight-city" {
+		t.Fatalf("Recipient = %q, %v", to, err)
+	}
+	for _, address := range []string{"midnightDev/api", "default/nobody", "", "midnight-city"} {
+		if to, err := Recipient(root, now, address); err == nil {
+			t.Errorf("Recipient(%q) = %q, want refused", address, to)
+		}
+	}
+}

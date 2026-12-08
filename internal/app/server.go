@@ -946,6 +946,8 @@ func (s *Server) Run(ctx context.Context) error {
 			s.handleMailPick(client, inbound, msg)
 		case "mail_share":
 			s.handleMailShare(client, inbound, msg)
+		case "mail_directory":
+			s.handleMailDirectory(client, inbound)
 		case "device_list":
 			identity, authenticated := client.Identity()
 			if s.deviceAuth == nil || !authenticated {

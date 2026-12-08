@@ -7,6 +7,7 @@ import (
 
 	"github.com/0cv/herdr-mobile-relay/internal/agentmail"
 	"github.com/0cv/herdr-mobile-relay/internal/mailpick"
+	"github.com/0cv/herdr-mobile-relay/internal/mailwake"
 	"github.com/0cv/herdr-mobile-relay/internal/protocol"
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
 )
@@ -59,19 +60,64 @@ func ShareMail(intent, source, note, text string) (subject, body string, err err
 	return subject, b.String(), nil
 }
 
-// handleMailShare sends what the session in from_pane_id said (text) to the session in pane_id,
-// from the owner, saying what they want done with it (kind) and their note.
+// Directory is every session agent-mail reaches on this computer, as send's directory lists it
+// and a pick offers it, each with its pane when it is one of this relay's. The phone lists the
+// sessions to send to from it, as it lists a pick's (W128, W129).
+func Directory(root string, now time.Time, pane func(address string) string) []map[string]any {
+	sessions := []map[string]any{}
+	for _, named := range mailwake.Names(root, now) {
+		entry := map[string]any{"address": named.Address, "workspace": named.Workspace, "name": named.Name,
+			"kind": named.Kind, "folder": named.Folder, "clash": named.Clash}
+		if !named.Clash && pane != nil {
+			if p := pane(named.Address); p != "" {
+				entry["pane"] = p
+			}
+		}
+		sessions = append(sessions, entry)
+	}
+	return sessions
+}
+
+// handleMailDirectory answers every session agent-mail reaches on this computer.
+func (s *Server) handleMailDirectory(client *transport.ClientConn, inbound protocol.Inbound) {
+	if s.mailWake == nil {
+		s.sendCommandResult(client, inbound.RequestID, "mail_directory", false, "failed", "agent-mail is not available", "", nil)
+		return
+	}
+	mail := agentmail.DefaultOptions(nil, s.logger)
+	s.sendCommandResult(client, inbound.RequestID, "mail_directory", true, "completed", "", "",
+		map[string]any{"sessions": Directory(mail.Root, time.Now(), s.mailWake.Pane)})
+}
+
+// Recipient answers the session of the directory with address, or why it can take no mail.
+func Recipient(root string, now time.Time, address string) (string, error) {
+	for _, named := range mailwake.Names(root, now) {
+		if !strings.EqualFold(named.Address, address) {
+			continue
+		}
+		if named.Clash {
+			return "", fmt.Errorf("two sessions have the address %s; rename one tab to send to it", named.Address)
+		}
+		return named.Address, nil
+	}
+	return "", fmt.Errorf("no session on this laptop has the address %s now", address)
+}
+
+// handleMailShare sends what the session in from_pane_id said (text) to the session picked
+// (choice, an address of the directory), from the owner, saying what they want done with it
+// (kind) and their note.
 func (s *Server) handleMailShare(client *transport.ClientConn, inbound protocol.Inbound, msg map[string]any) {
 	fail := func(why string) {
-		s.sendAuditedCommandResult(client, msg, inbound.RequestID, "mail_share", false, "failed", why, inbound.PaneID, nil)
+		s.sendAuditedCommandResult(client, msg, inbound.RequestID, "mail_share", false, "failed", why, "", nil)
 	}
 	if s.mailWake == nil {
 		fail("agent-mail is not available")
 		return
 	}
-	to := s.mailWake.Address(inbound.PaneID)
-	if to == "" {
-		fail("that session has no address of its own; rename it, or one that shares its name")
+	mail := agentmail.DefaultOptions(nil, s.logger)
+	to, err := Recipient(mail.Root, time.Now(), strings.TrimSpace(inbound.Choice))
+	if err != nil {
+		fail(err.Error())
 		return
 	}
 	source := s.mailWake.Address(inbound.FromPaneID)
@@ -84,10 +130,9 @@ func (s *Server) handleMailShare(client *transport.ClientConn, inbound protocol.
 	if replyTo == "" {
 		replyTo = PhoneSender
 	}
-	mail := agentmail.DefaultOptions(nil, s.logger)
 	if err := mailpick.WriteMail(mail.Root, to, PhoneSender, replyTo, subject, body, time.Now()); err != nil {
 		fail("could not write it into the inbox: " + err.Error())
 		return
 	}
-	s.sendAuditedCommandResult(client, msg, inbound.RequestID, "mail_share", true, "completed", "", inbound.PaneID, map[string]any{"message": "Sent to " + to + "."})
+	s.sendAuditedCommandResult(client, msg, inbound.RequestID, "mail_share", true, "completed", "", "", map[string]any{"message": "Sent to " + to + "."})
 }

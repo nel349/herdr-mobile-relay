@@ -188,6 +188,7 @@ var actionCatalog = map[string]ActionMetadata{
 	"local_file":                 readAction("local_file"),
 	"mail_pick":                  mutateAction("mail_pick", false, true),
 	"mail_share":                 mutateAction("mail_share", false, true),
+	"mail_directory":             readAction("mail_directory"),
 	"local_file_part":            readAction("local_file_part"),
 	"attachment_file":            readAction("attachment_file"),
 	"workspace_git_diff":         readAction("workspace_git_diff"),
