@@ -77,6 +77,9 @@ type Pick struct {
 	Machine string `json:"machine,omitempty"`
 	// Best is the address closest to the one tried, to start on.
 	Best string `json:"best,omitempty"`
+	// Ask says the agent asked the owner to pick (send --ask): Tried is its guess, which may fit
+	// one session, not an address that failed.
+	Ask bool `json:"ask,omitempty"`
 	// Pane is the sending session's pane, when it is one of this relay's, so the phone shows the
 	// pick in that session's conversation.
 	Pane       string      `json:"pane,omitempty"`
@@ -470,7 +473,7 @@ func read(dir, id string, now time.Time) (*Pick, error) {
 	}
 	file.Close()
 	pick := &Pick{ID: id, From: fields["from"], Tried: fields["tried"], Why: fields["why"], Subject: fields["subject"],
-		Machine: fields["machine"], Best: fields["best"], url: fields["url"], dir: dir}
+		Machine: fields["machine"], Best: fields["best"], Ask: fields["ask"] == "yes", url: fields["url"], dir: dir}
 	from := pick.From
 	if pick.Machine != "" {
 		var at string

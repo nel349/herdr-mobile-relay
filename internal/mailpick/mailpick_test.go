@@ -323,3 +323,26 @@ func TestAPickNamesItsSendersPane(t *testing.T) {
 		t.Fatal("a pane already known is not news")
 	}
 }
+
+func TestAnAgentCanAskTheOwnerToPickEvenWhenItsGuessFits(t *testing.T) {
+	h := newHarness(t, "")
+	h.request(t, "20261208T060000Z-a1b2c5", "from: default/whistle-app\ntried: default/midnight-city\nwhy: whistle-app asks you to pick who gets it\nsubject: Brief\nmachine: \nurl: \nbest: default/midnight-city\nask: yes\n")
+	h.request(t, "20261207T180000Z-a1b2c3", local)
+	h.picker.Tick()
+	waiting := h.picker.Waiting()
+	if len(waiting) != 2 {
+		t.Fatalf("waiting = %d, want 2", len(waiting))
+	}
+	for _, pick := range waiting {
+		if want := pick.ID == "20261208T060000Z-a1b2c5"; pick.Ask != want {
+			t.Errorf("%s: Ask = %v, want %v", pick.ID, pick.Ask, want)
+		}
+	}
+	said, err := h.picker.Answer(context.Background(), "20261208T060000Z-a1b2c5", "default/midnight-city")
+	if err != nil || !strings.HasPrefix(said, "Sent to default/midnight-city.") {
+		t.Fatalf("answer = %q, %v", said, err)
+	}
+	if got := inbox(t, h.root, "default--midnight-city"); len(got) != 1 {
+		t.Fatalf("the guess, picked, should get it: inbox %v", got)
+	}
+}

@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.20] - 2026-12-08
+
+### Added
+
+- A pick says when the agent asked the owner to choose (`ask`, from agent-mail's `send --ask`): its address is a guess, which may fit one session, and nothing goes to it until the owner picks.
+
 ## [0.25.8-rc.19] - 2026-12-08
 
 ### Added
