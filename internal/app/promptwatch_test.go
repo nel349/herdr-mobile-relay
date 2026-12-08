@@ -90,3 +90,26 @@ func TestNoWatchDoesNothing(t *testing.T) {
 		t.Fatal("a nil watch reported a change")
 	}
 }
+
+func TestPromptWatchPreservesClassificationDetailsOnApply(t *testing.T) {
+	data, err := os.ReadFile("testdata/unflagged/agy-run-amend.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	classification := question.Classify(string(data), "agy")
+	watch := newPromptWatch()
+	if !watch.seenClassification("w2:p1", classification) {
+		t.Fatal("expected initial classification to report a change")
+	}
+	agents := []*coordinator.AgentState{{PaneID: "w2:p1", Agent: "agy", Status: "idle"}}
+	watch.apply(agents)
+	if agents[0].Status != "blocked" {
+		t.Fatalf("status = %q, want blocked", agents[0].Status)
+	}
+	if agents[0].AttentionKind != question.AttentionApproval {
+		t.Fatalf("attention_kind = %q, want approval", agents[0].AttentionKind)
+	}
+	if len(agents[0].Options) != 4 || agents[0].ApprovalFingerprint == "" {
+		t.Fatalf("expected 4 options and non-empty fingerprint, got %d / %q", len(agents[0].Options), agents[0].ApprovalFingerprint)
+	}
+}

@@ -10,8 +10,9 @@ import (
 )
 
 // promptWatchEvery is how often the relay looks at the screens of sessions Herdr does not
-// report as waiting. Reads go over Herdr's socket, so a look at every session is cheap.
-const promptWatchEvery = 3 * time.Second
+// report as waiting. Reads go over Herdr's local socket, so polling every 1.5s stays cheap
+// while cutting worst-case detection lag in half.
+const promptWatchEvery = 1500 * time.Millisecond
 
 // promptWatch finds questions Herdr did not flag. The relay used to read a session's question
 // only once Herdr reported the session as waiting for the person ("blocked"); a question Herdr
@@ -22,32 +23,40 @@ const promptWatchEvery = 3 * time.Second
 // usual path. It stays reported as long as the screen shows that question.
 type promptWatch struct {
 	mu sync.Mutex
-	// asking holds the sessions whose screen shows a question Herdr did not flag.
-	asking map[string]question.AttentionKind
+	// asking holds the latest recognized classification for each session whose screen shows a
+	// question Herdr did not flag, so the first inventory broadcast already carries full choices.
+	asking map[string]question.Classification
 }
 
 func newPromptWatch() *promptWatch {
-	return &promptWatch{asking: map[string]question.AttentionKind{}}
+	return &promptWatch{asking: map[string]question.Classification{}}
 }
 
 // seen records what one look at a session's screen found, and answers whether that changed
 // what the relay reports for it.
 func (w *promptWatch) seen(paneID string, kind question.AttentionKind) bool {
+	return w.seenClassification(paneID, question.Classification{Kind: kind})
+}
+
+// seenClassification records the full prompt classification seen on a pane's screen and reports
+// whether the pane's waiting status or prompt details changed.
+func (w *promptWatch) seenClassification(paneID string, classification question.Classification) bool {
 	if w == nil {
 		return false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	before, was := w.asking[paneID]
-	if asksThePerson(kind) {
-		w.asking[paneID] = kind
-		return !was || before != kind
+	if asksThePerson(classification.Kind) {
+		w.asking[paneID] = classification
+		return !was || before.Kind != classification.Kind || before.Prompt != classification.Prompt || before.Command != classification.Command
 	}
 	delete(w.asking, paneID)
 	return was
 }
 
-// apply reports as waiting each session whose screen showed a question Herdr did not flag.
+// apply reports as waiting each session whose screen showed a question Herdr did not flag,
+// carrying over its already-parsed classification so phones never flash an unclassified wait.
 func (w *promptWatch) apply(agents []*coordinator.AgentState) {
 	if w == nil {
 		return
@@ -57,8 +66,11 @@ func (w *promptWatch) apply(agents []*coordinator.AgentState) {
 	present := make(map[string]bool, len(agents))
 	for _, agent := range agents {
 		present[agent.PaneID] = true
-		if _, asking := w.asking[agent.PaneID]; asking && agent.Status != "blocked" {
+		if classification, asking := w.asking[agent.PaneID]; asking && agent.Status != "blocked" {
 			agent.Status = "blocked"
+			if classification.Prompt != "" || len(classification.Options) > 0 || classification.Interaction != nil {
+				setAgentAttention(nil, agent, classification)
+			}
 		}
 	}
 	for paneID := range w.asking {
@@ -121,7 +133,7 @@ func (s *Server) lookForUnflaggedPrompts(ctx context.Context) {
 			continue
 		}
 		classification := question.ClassifyWith(string(read.Content), agent.Agent, s.openAsked(agent.PaneID))
-		if s.promptWatch.seen(agent.PaneID, classification.Kind) {
+		if s.promptWatch.seenClassification(agent.PaneID, classification) {
 			changed = true
 			if asksThePerson(classification.Kind) {
 				s.logger.Info("a session shows a question Herdr did not flag; it is reported as waiting", "pane_id", agent.PaneID, "agent", agent.Agent, "kind", classification.Kind, "herdr_status", agent.Status)

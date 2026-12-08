@@ -1507,26 +1507,35 @@ func (s *Server) Run(ctx context.Context) error {
 		s.udp = udpListener
 		s.udp.SetOnDirty(func() { s.poller.Wake() })
 		s.udp.SetOnChange(func(agent *coordinator.AgentState) {
-			s.broadcastCommitted(map[string]any{
-				"type":           "agent_update",
-				"pane_id":        agent.PaneID,
-				"raw_pane_id":    agent.RawPaneID,
-				"status":         agent.Status,
-				"agent":          agent.Agent,
-				"tab_id":         agent.TabID,
-				"tab_label":      agent.TabLabel,
-				"tab_number":     agent.TabNumber,
-				"workspace_id":   agent.WorkspaceID,
-				"cwd":            agent.Cwd,
-				"project":        agent.Project,
-				"host":           agent.Host,
-				"session":        agent.Session,
-				"session_name":   agent.SessionName,
-				"updated_at":     agent.UpdatedAt,
-				"event_id":       agent.BlockedEventID,
-				"attention_kind": agent.AttentionKind,
-				"pane_revision":  agent.StateRevision,
-			})
+			// Skip broadcasting a premature unclassified `blocked` delta over UDP; `handleTransition`
+			// is already reading and classifying the pane and will emit `broadcastBlockedAttention`
+			// with full approval/question choices, preventing a flash of the generic fallback card.
+			unclassifiedBlocked := agent.Status == "blocked" &&
+				agent.AttentionKind == question.AttentionUnknown &&
+				agent.Prompt == "" &&
+				agent.Screen == ""
+			if !unclassifiedBlocked {
+				s.broadcastCommitted(map[string]any{
+					"type":           "agent_update",
+					"pane_id":        agent.PaneID,
+					"raw_pane_id":    agent.RawPaneID,
+					"status":         agent.Status,
+					"agent":          agent.Agent,
+					"tab_id":         agent.TabID,
+					"tab_label":      agent.TabLabel,
+					"tab_number":     agent.TabNumber,
+					"workspace_id":   agent.WorkspaceID,
+					"cwd":            agent.Cwd,
+					"project":        agent.Project,
+					"host":           agent.Host,
+					"session":        agent.Session,
+					"session_name":   agent.SessionName,
+					"updated_at":     agent.UpdatedAt,
+					"event_id":       agent.BlockedEventID,
+					"attention_kind": agent.AttentionKind,
+					"pane_revision":  agent.StateRevision,
+				})
+			}
 			s.poller.Wake()
 		})
 	}
@@ -1552,6 +1561,33 @@ func (s *Server) Run(ctx context.Context) error {
 			s.resolveAgentSessionName(a)
 			if a.Status != "blocked" {
 				s.keepHookedQuestion(ctx, a)
+				continue
+			}
+			// If promptWatch already classified this unflagged prompt, keep it without a second read.
+			if a.AttentionKind == question.AttentionApproval || a.AttentionKind == question.AttentionQuestion {
+				continue
+			}
+			existing, known := s.state.Agent(a.PaneID)
+			newlyBlocked := !known || existing.Status != "blocked"
+			if newlyBlocked {
+				// Retry briefly while the CLI finishes rendering its prompt box so the first
+				// inventory broadcast carries the real approval/question instead of `unknown`.
+				classification, err := classifyBlockedTransition(ctx, a.Agent, s.openAsked(a.PaneID), func(readCtx context.Context) (string, error) {
+					attemptCtx, cancel := context.WithTimeout(readCtx, 3*time.Second)
+					defer cancel()
+					read, readErr := s.herdrC.ReadPane(attemptCtx, a.PaneID, 80, "ansi")
+					return string(read.Content), readErr
+				})
+				if err != nil {
+					s.recordSafeError("blocked pane enrichment failed", err)
+					s.logger.Warn("blocked pane enrichment failed", "pane_id", a.PaneID, "error", err)
+					setAgentAttention(s.state, a, question.Classification{
+						Kind:   question.AttentionUnknown,
+						Prompt: "Agent needs inspection",
+					})
+					continue
+				}
+				setAgentAttention(s.state, a, classification)
 				continue
 			}
 			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
