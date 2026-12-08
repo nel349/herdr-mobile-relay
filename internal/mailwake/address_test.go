@@ -212,3 +212,29 @@ func TestPaneNamesTheSessionOfAnAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressNamesTheAddressOfAPane(t *testing.T) {
+	h := newHarness(t)
+	h.agents = []Agent{
+		{PaneID: "w1:p1", Kind: "claude", Name: "midnight-city", Tab: "midnight-city", Workspace: "default", Status: "idle"},
+		{PaneID: "w2:p1", Kind: "claude", Name: "midnight-city", Tab: "midnight-city", Workspace: "midnightDev", Status: "idle"},
+		{PaneID: "w3:p1", Kind: "agy", Name: "whistle-app-agy", Tab: "whistle app agy", Workspace: "default", Status: "working"},
+		{PaneID: "w4:p1", Kind: "claude", Name: "api", Tab: "api", Workspace: "default", Status: "idle"},
+		{PaneID: "w4:p2", Kind: "claude", Name: "api", Tab: "api", Workspace: "default", Status: "idle"},
+	}
+	if address := h.waker.Address("w3:p1"); address != "" {
+		t.Fatalf("before any look, Address = %q, want none", address)
+	}
+	h.waker.Tick(context.Background())
+	for pane, want := range map[string]string{
+		"w1:p1": "default/midnight-city",
+		"w2:p1": "midnightDev/midnight-city",
+		"w3:p1": "default/whistle-app-agy",
+		"w4:p1": "", // its address is another session's too: mail to it reaches neither
+		"w9:p9": "",
+	} {
+		if got := h.waker.Address(pane); got != want {
+			t.Errorf("Address(%q) = %q, want %q", pane, got, want)
+		}
+	}
+}

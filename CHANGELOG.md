@@ -5,6 +5,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.18] - 2026-12-08
+
+### Added
+
+- `mail_share`: the phone sends what one session said to another as agent-mail from the owner (`whistle/phone`), saying what they want done with it (just so you know, review it, act on it) and an optional note; replies go to the session that said it.
+
 ## [0.25.8-rc.17] - 2026-12-07
 
 ### Added

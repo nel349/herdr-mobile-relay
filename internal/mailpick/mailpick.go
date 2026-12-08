@@ -314,7 +314,7 @@ func (p *Picker) deliver(ctx context.Context, pick Pick, address string) (string
 		if folder == "" {
 			return "", fmt.Errorf("%s is not an address", address)
 		}
-		if err := writeLocal(p.opts.Root, folder, address, pick, p.opts.Now()); err != nil {
+		if err := WriteMail(p.opts.Root, address, pick.From, pick.From, pick.Subject, pick.body, p.opts.Now()); err != nil {
 			return "", fmt.Errorf("could not write it into the inbox: %w", err)
 		}
 		deadline := time.Now().Add(3 * time.Second)
@@ -365,18 +365,21 @@ const NoteSender = "whistle/picker"
 // does not wait or send it twice.
 func (p *Picker) tell(pick Pick, subject, text string) {
 	from, _, _ := strings.Cut(pick.From, "@")
-	folder := mailwake.Folder(from)
-	if folder == "" {
+	if mailwake.Folder(from) == "" {
 		return
 	}
-	note := Pick{From: NoteSender, Subject: subject, body: text}
-	if err := writeLocal(p.opts.Root, folder, from, note, p.opts.Now()); err != nil {
+	if err := WriteMail(p.opts.Root, from, NoteSender, NoteSender, subject, text, p.opts.Now()); err != nil {
 		p.opts.Logger.Warn("could not tell the sender what became of its message", "from", pick.From, "error", err)
 	}
 }
 
-// writeLocal writes the message as send writes it on this computer.
-func writeLocal(root, folder, address string, pick Pick, now time.Time) error {
+// WriteMail writes a message into the inbox of address on this computer, as send writes it;
+// replies go to replyTo.
+func WriteMail(root, address, from, replyTo, subject, body string, now time.Time) error {
+	folder := mailwake.Folder(address)
+	if folder == "" {
+		return fmt.Errorf("%s is not an address", address)
+	}
 	inbox := filepath.Join(root, folder, "inbox")
 	if err := os.MkdirAll(inbox, 0o700); err != nil {
 		return err
@@ -386,9 +389,9 @@ func writeLocal(root, folder, address string, pick Pick, now time.Time) error {
 		return err
 	}
 	utc := now.UTC()
-	name := fmt.Sprintf("%s-%s-from-%s.md", utc.Format("2006-01-02T150405Z"), hex.EncodeToString(suffix), strings.ReplaceAll(pick.From, "/", mailwake.FolderSeparator))
+	name := fmt.Sprintf("%s-%s-from-%s.md", utc.Format("2006-01-02T150405Z"), hex.EncodeToString(suffix), strings.ReplaceAll(from, "/", mailwake.FolderSeparator))
 	content := fmt.Sprintf("---\nfrom: %s\nto: %s\nsubject: %s\nsent: %s\nreply-to: %s\n---\n\n%s\n",
-		pick.From, address, pick.Subject, utc.Format(time.RFC3339), pick.From, strings.TrimRight(pick.body, "\n"))
+		from, address, oneLine(subject), utc.Format(time.RFC3339), replyTo, strings.TrimRight(body, "\n"))
 	tmp, err := os.CreateTemp(filepath.Join(root, folder), ".tmp-*")
 	if err != nil {
 		return err
@@ -515,4 +518,9 @@ func read(dir, id string, now time.Time) (*Pick, error) {
 		return nil, errors.New("no session to pick from")
 	}
 	return pick, nil
+}
+
+// oneLine keeps a header on its line: a line break in it would start a header of its own.
+func oneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }

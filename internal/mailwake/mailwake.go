@@ -127,6 +127,27 @@ func (w *Waker) Pane(address string) string {
 	return ""
 }
 
+// Address answers the address of the session in pane, as of the last look, or "" when the relay
+// does not know it, or when that address reaches no session or more than one.
+func (w *Waker) Address(pane string) string {
+	w.seenMu.Lock()
+	defer w.seenMu.Unlock()
+	for _, agent := range w.seen {
+		if agent.PaneID != pane {
+			continue
+		}
+		address := agent.Address()
+		if address == "" {
+			return ""
+		}
+		if hit, ok := match(w.seen, Folder(address)); ok && hit.PaneID == pane {
+			return address
+		}
+		return ""
+	}
+	return ""
+}
+
 func New(opts Options) *Waker {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()

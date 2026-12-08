@@ -187,6 +187,7 @@ var actionCatalog = map[string]ActionMetadata{
 	"workspace_folder":           readAction("workspace_folder"),
 	"local_file":                 readAction("local_file"),
 	"mail_pick":                  mutateAction("mail_pick", false, true),
+	"mail_share":                 mutateAction("mail_share", false, true),
 	"local_file_part":            readAction("local_file_part"),
 	"attachment_file":            readAction("attachment_file"),
 	"workspace_git_diff":         readAction("workspace_git_diff"),
@@ -201,14 +202,18 @@ var actionCatalog = map[string]ActionMetadata{
 }
 
 type Inbound struct {
-	Type                 string          `json:"type"`
-	Protocol             int             `json:"protocol"`
-	RequestID            string          `json:"request_id,omitempty"`
-	Target               *TargetRef      `json:"target,omitempty"`
-	ActionID             string          `json:"action_id,omitempty"`
-	ServerSessionID      string          `json:"server_session_id,omitempty"`
-	SessionID            string          `json:"session_id,omitempty"`
-	PaneID               string          `json:"pane_id,omitempty"`
+	Type            string     `json:"type"`
+	Protocol        int        `json:"protocol"`
+	RequestID       string     `json:"request_id,omitempty"`
+	Target          *TargetRef `json:"target,omitempty"`
+	ActionID        string     `json:"action_id,omitempty"`
+	ServerSessionID string     `json:"server_session_id,omitempty"`
+	SessionID       string     `json:"session_id,omitempty"`
+	PaneID          string     `json:"pane_id,omitempty"`
+	// FromPaneID is the session whose words the owner sends on (mail_share).
+	FromPaneID string `json:"from_pane_id,omitempty"`
+	// Note is what the owner adds to it (mail_share).
+	Note                 string          `json:"note,omitempty"`
 	Text                 string          `json:"text,omitempty"`
 	PiPromptLease        json.RawMessage `json:"pi_prompt_lease,omitempty"`
 	Name                 string          `json:"name,omitempty"`

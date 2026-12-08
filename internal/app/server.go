@@ -944,6 +944,8 @@ func (s *Server) Run(ctx context.Context) error {
 			s.sendCommandResult(client, inbound.RequestID, action, true, "completed", "", inbound.PaneID, nil)
 		case "mail_pick":
 			s.handleMailPick(client, inbound, msg)
+		case "mail_share":
+			s.handleMailShare(client, inbound, msg)
 		case "device_list":
 			identity, authenticated := client.Identity()
 			if s.deviceAuth == nil || !authenticated {
@@ -1812,6 +1814,9 @@ func (s *Server) effectiveCapabilitiesFor(herdrStatus herdr.ServerStatus) []stri
 	}
 	if s.mailPicker != nil {
 		capabilities = append(capabilities, MailPickCapability)
+	}
+	if s.mailWake != nil {
+		capabilities = append(capabilities, MailShareCapability)
 	}
 	capabilities = append(capabilities, "agent_start_model", "agent_start_fork", "agent_start_approval_mode")
 	if s.simM != nil && s.simM.Available() {
