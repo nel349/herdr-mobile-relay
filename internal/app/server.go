@@ -3944,13 +3944,14 @@ func (s *Server) mailWaker() *mailwake.Waker {
 		},
 		Agents: func() []mailwake.Agent {
 			var agents []mailwake.Agent
+			workspace := others.workspace(context.Background())
 			for _, agent := range s.state.Snapshot() {
 				// A terminal with no agent in it (a shell) reads no mail.
 				if strings.TrimSpace(agent.Agent) == "" {
 					continue
 				}
 				agents = append(agents, mailwake.Agent{PaneID: agent.PaneID, Kind: agent.Agent, Name: shownName(agent),
-					Tab: agent.TabLabel, Folder: agent.Project,
+					Tab: agent.TabLabel, Folder: agent.Project, Workspace: workspace,
 					Also: []string{agent.Name, agent.SessionName}, Status: agent.Status})
 			}
 			// The sessions of Herdr sessions with no relay of their own, when this relay takes them.

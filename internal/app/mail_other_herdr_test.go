@@ -31,7 +31,7 @@ func TestTheSessionsOfAnotherHerdrSessionAreNamedByTheirTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := "/home/dev/.config/herdr/sessions/midnightDev/herdr.sock"
-	got := otherAgents(socket, panes, tabs)
+	got := otherAgents(socket, "midnightDev", panes, tabs)
 	if len(got) != 2 {
 		t.Fatalf("agents = %+v; want the two panes with an agent, not the shell", got)
 	}
@@ -41,6 +41,10 @@ func TestTheSessionsOfAnotherHerdrSessionAreNamedByTheirTabs(t *testing.T) {
 	}
 	if club.MailName() != "build-club-1" {
 		t.Fatalf("its mail name = %q", club.MailName())
+	}
+	// Its address names the Herdr session it runs in, as whoami there prints it.
+	if club.Workspace != "midnightDev" || club.Address() != "midnightDev/build-club-1" {
+		t.Fatalf("build-club-1's address = %q (workspace %q), want midnightDev/build-club-1", club.Address(), club.Workspace)
 	}
 	mod := got[1]
 	if mod.Tab != "tech mod 2" || mod.MailName() != "tech-mod-2" || mod.Folder != "tech mod" || len(mod.Also) != 1 || mod.Also[0] != "Reviewing PR 12" {

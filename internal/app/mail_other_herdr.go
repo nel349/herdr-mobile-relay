@@ -37,6 +37,8 @@ type otherHerdr struct {
 
 	mu       sync.Mutex
 	sessions []herdr.Session
+	// ownName is the name of the relay's own Herdr session, from the same list.
+	ownName  string
 	listedAt time.Time
 	clients  map[string]*herdr.Client
 }
@@ -52,7 +54,7 @@ func newOtherHerdr(bin, own string, logger *slog.Logger) *otherHerdr {
 }
 
 // agents lists the agent sessions of the other running Herdr sessions this relay covers, except
-// those another relay lists (listed holds their mail names, lowercased).
+// those another relay lists (ListedElsewhere).
 func (o *otherHerdr) agents(ctx context.Context, covers func(socket string) bool, listed map[string]bool) []mailwake.Agent {
 	var agents []mailwake.Agent
 	for _, session := range o.running(ctx) {
@@ -71,8 +73,8 @@ func (o *otherHerdr) agents(ctx context.Context, covers func(socket string) bool
 			o.logger.Debug("agent-mail could not list another Herdr session's panes", "herdr_session", session.Name, "error", err)
 			continue
 		}
-		for _, agent := range otherAgents(session.SocketPath, panes, tabs) {
-			if !listed[strings.ToLower(agent.MailName())] {
+		for _, agent := range otherAgents(session.SocketPath, mailwake.WorkspaceName(session.Name), panes, tabs) {
+			if !mailwake.Lists(listed, agent) {
 				agents = append(agents, agent)
 			}
 		}
@@ -81,8 +83,8 @@ func (o *otherHerdr) agents(ctx context.Context, covers func(socket string) bool
 }
 
 // otherAgents makes the waker's sessions of one Herdr session's panes: each pane with an agent,
-// named by its tab, as whoami names it there.
-func otherAgents(socket string, panes []herdr.Pane, tabs []herdr.Tab) []mailwake.Agent {
+// named by its tab, as whoami names it there, in the workspace of that Herdr session.
+func otherAgents(socket, workspace string, panes []herdr.Pane, tabs []herdr.Tab) []mailwake.Agent {
 	labels := make(map[string]string, len(tabs))
 	for _, tab := range tabs {
 		labels[tab.ID] = tab.Label
@@ -105,13 +107,14 @@ func otherAgents(socket string, panes []herdr.Pane, tabs []herdr.Tab) []mailwake
 			folder = filepath.Base(pane.Cwd)
 		}
 		agents = append(agents, mailwake.Agent{
-			PaneID: otherPanePrefix + socket + "|" + pane.ID,
-			Kind:   pane.Agent,
-			Name:   name,
-			Tab:    tab,
-			Folder: folder,
-			Also:   []string{pane.Name},
-			Status: pane.Status,
+			PaneID:    otherPanePrefix + socket + "|" + pane.ID,
+			Kind:      pane.Agent,
+			Name:      name,
+			Tab:       tab,
+			Folder:    folder,
+			Workspace: workspace,
+			Also:      []string{pane.Name},
+			Status:    pane.Status,
 		})
 	}
 	return agents
@@ -160,12 +163,20 @@ func (o *otherHerdr) running(ctx context.Context) []herdr.Session {
 		listed = nil
 	}
 	sessions = sessions[:0:0]
+	ownName := ""
 	for _, session := range listed {
-		if session.Running && session.SocketPath != "" && filepath.Clean(session.SocketPath) != filepath.Clean(o.own) {
+		if session.SocketPath != "" && filepath.Clean(session.SocketPath) == filepath.Clean(o.own) {
+			ownName = session.Name
+			continue
+		}
+		if session.Running && session.SocketPath != "" {
 			sessions = append(sessions, session)
 		}
 	}
 	o.mu.Lock()
+	if err == nil {
+		o.ownName = ownName
+	}
 	o.sessions, o.listedAt = sessions, time.Now()
 	for socket, client := range o.clients {
 		if !listedSocket(sessions, socket) {
@@ -175,6 +186,15 @@ func (o *otherHerdr) running(ctx context.Context) []herdr.Session {
 	}
 	o.mu.Unlock()
 	return sessions
+}
+
+// workspace answers the workspace of the relay's own sessions: its Herdr session's name, as an
+// address writes it, or "" while Herdr has not said it (a Herdr from before session list).
+func (o *otherHerdr) workspace(ctx context.Context) string {
+	o.running(ctx)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return mailwake.WorkspaceName(o.ownName)
 }
 
 func listedSocket(sessions []herdr.Session, socket string) bool {

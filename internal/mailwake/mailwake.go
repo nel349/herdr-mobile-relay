@@ -43,6 +43,9 @@ type Agent struct {
 	Tab string
 	// Folder is the folder it works in, so a list of names says which session is which.
 	Folder string
+	// Workspace is the Herdr session it runs in, as its address writes it (WorkspaceName), or ""
+	// when the relay does not know it: then the session has its bare name only.
+	Workspace string
 	// Also are the session's other names: its name in Herdr and the title the agent gave its
 	// conversation. Mail addressed to any of them reaches it, as long as no other session has it.
 	Also   []string
@@ -192,7 +195,12 @@ func (w *Waker) Tick(ctx context.Context) {
 			count = told.count + 1
 		}
 		from := sender(filepath.Join(w.opts.Root, session, "inbox", newest))
-		text := Line(session, from)
+		// The session reads with its own address, which takes the mail of its bare name too.
+		address := agent.Address()
+		if address == "" {
+			address = session
+		}
+		text := Line(address, from)
 		// A request of its own each time: the relay answers a request it has seen with the first
 		// result, without typing again.
 		request := fmt.Sprintf("mail-wake-%s-%s-%d", session, newest, count)
@@ -240,10 +248,10 @@ func (w *Waker) markerName() string {
 
 var markerSafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 
-// Wakes answers whether a relay on this computer wakes the session: one of their markers in its
-// mail folder is fresh.
+// Wakes answers whether a relay on this computer wakes the session of a mail folder (an address's
+// Folder): one of their markers in it is fresh.
 func Wakes(root, session string, now time.Time) bool {
-	if !validSession(session) {
+	if !validFolder(session) {
 		return false
 	}
 	markers, _ := filepath.Glob(filepath.Join(root, session, Marker+"*"))
@@ -264,7 +272,7 @@ func (w *Waker) mark(agents []Agent, now time.Time) {
 	present := map[string]bool{}
 	for _, entry := range entries {
 		session := entry.Name()
-		if !entry.IsDir() || session == "bin" || !validSession(session) {
+		if !entry.IsDir() || session == "bin" || !validFolder(session) {
 			continue
 		}
 		present[session] = true
@@ -311,7 +319,10 @@ func (w *Waker) unmarkAll() {
 
 // List is the file where each relay keeps the sessions it can tell about mail, in ~/.agent-mail
 // with its instance after the name, as markers have: one line per session, its mail name, agent
-// and folder, separated by tabs. agent-mail's names reads it, and the relay answers it to the
+// and folder, separated by tabs, under a line "# workspace <workspace>" for the sessions of each
+// workspace (sessions whose workspace the relay does not know come first, under none). Lines that
+// start with "#" hold no tab, so readers from before workspaces (rc.14 and older) read the
+// sessions and skip them. agent-mail's names reads it, and the relay answers it to the
 // owner's other computers, so a sender picks a name that exists instead of guessing (6 Dec 2026: a
 // session guessed "mn-cli" and "mn cli" for the tab "mn cli", and neither was told). It is renewed
 // as markers are; one older than MarkerFresh is from a relay that stopped.
@@ -323,15 +334,27 @@ func (w *Waker) listName() string {
 
 // list writes the sessions this relay can tell, when they change and every MarkerRenew.
 func (w *Waker) list(agents []Agent, now time.Time) {
-	var lines []string
+	byWorkspace := map[string][]string{}
 	for _, agent := range agents {
 		name := agent.MailName()
 		if name == "" {
 			continue
 		}
-		lines = append(lines, strings.Join([]string{name, oneField(agent.Kind), oneField(agent.Folder)}, "\t"))
+		byWorkspace[agent.Workspace] = append(byWorkspace[agent.Workspace], strings.Join([]string{name, oneField(agent.Kind), oneField(agent.Folder)}, "\t"))
 	}
-	sort.Strings(lines)
+	workspaces := make([]string, 0, len(byWorkspace))
+	for workspace := range byWorkspace {
+		workspaces = append(workspaces, workspace)
+	}
+	sort.Strings(workspaces)
+	var lines []string
+	for _, workspace := range workspaces {
+		if workspace != "" {
+			lines = append(lines, workspaceHeader+workspace)
+		}
+		sort.Strings(byWorkspace[workspace])
+		lines = append(lines, byWorkspace[workspace]...)
+	}
 	if w.opts.Herdr != "" {
 		lines = append([]string{herdrHeader + w.opts.Herdr}, lines...)
 	}
@@ -358,6 +381,9 @@ func (w *Waker) list(agents []Agent, now time.Time) {
 func oneField(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
+
+// workspaceHeader starts the line above the sessions of a workspace in the List.
+const workspaceHeader = "# workspace "
 
 // herdrHeader starts the List's first line, which names the relay's own Herdr session by its
 // socket. It holds no tab, so readers that take lines of three tab-separated fields skip it.
@@ -400,16 +426,43 @@ func (w *Waker) Covers(socket string, now time.Time) bool {
 	return first == mine
 }
 
-// ListedElsewhere answers the mail names, lowercased, that another running relay on this computer
-// lists: that relay tells them. A relay from before Covers (rc.13 and older) names no Herdr session
-// in its List, so its Herdr session looks like one without a relay; leaving the sessions it lists
-// to it keeps them from being told twice.
+// ListedElsewhere answers the sessions another running relay on this computer lists: that relay
+// tells them. A session it lists under a workspace is there by its address, lowercased; one it
+// lists under none by its mail name, lowercased (see Lists). A relay from before Covers (rc.13 and
+// older) names no Herdr session in its List, so its Herdr session looks like one without a relay;
+// leaving the sessions it lists to it keeps them from being told twice.
 func (w *Waker) ListedElsewhere(now time.Time) map[string]bool {
 	listed := map[string]bool{}
 	mine := w.listName()
-	files, _ := filepath.Glob(filepath.Join(w.opts.Root, List+"*"))
+	for _, named := range readLists(w.opts.Root, now) {
+		if named.file == mine {
+			continue
+		}
+		listed[strings.ToLower(Address(named.Workspace, named.Name))] = true
+	}
+	return listed
+}
+
+// Lists reports whether another relay lists a session: by its address, or, for a relay that lists
+// no workspaces, by its name.
+func Lists(listed map[string]bool, agent Agent) bool {
+	name := strings.ToLower(agent.MailName())
+	return listed[name] || agent.Workspace != "" && listed[strings.ToLower(Address(agent.Workspace, agent.MailName()))]
+}
+
+// listed is a session as a relay's List names it, with the List it is in.
+type listed struct {
+	Named
+	file string
+}
+
+// readLists reads every relay's List on this computer that is fresh.
+func readLists(root string, now time.Time) []listed {
+	files, _ := filepath.Glob(filepath.Join(root, List+"*"))
+	sort.Strings(files)
+	var sessions []listed
 	for _, file := range files {
-		if file == mine || strings.HasSuffix(file, ".tmp") {
+		if strings.HasSuffix(file, ".tmp") {
 			continue
 		}
 		info, err := os.Stat(file)
@@ -420,13 +473,23 @@ func (w *Waker) ListedElsewhere(now time.Time) map[string]bool {
 		if err != nil {
 			continue
 		}
+		workspace := ""
 		for _, line := range strings.Split(string(data), "\n") {
-			if fields := strings.Split(line, "\t"); len(fields) == 3 && fields[0] != "" {
-				listed[strings.ToLower(fields[0])] = true
+			if header, ok := strings.CutPrefix(line, workspaceHeader); ok {
+				workspace = ""
+				if validName(header) {
+					workspace = header
+				}
+				continue
 			}
+			fields := strings.Split(line, "\t")
+			if len(fields) != 3 || !validSession(fields[0]) {
+				continue
+			}
+			sessions = append(sessions, listed{Named: Named{Name: fields[0], Workspace: workspace, Kind: fields[1], Folder: fields[2]}, file: file})
 		}
 	}
-	return listed
+	return sessions
 }
 
 // listHerdr reads the Herdr socket a List names on its first line.
@@ -450,43 +513,44 @@ func sameSocket(a, b string) bool {
 
 // Named is a session one of this computer's relays can tell about mail.
 type Named struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
-	Folder string `json:"folder"`
-	// Shared says more than one session has this name: mail to it is delivered, but none is told.
+	Name string `json:"name"`
+	// Workspace is the Herdr session it runs in, "" when its relay does not say (rc.14 and older).
+	Workspace string `json:"workspace,omitempty"`
+	// Address is what to send to: <workspace>/<name>, or the name when the workspace is not known.
+	Address string `json:"address"`
+	Kind    string `json:"kind"`
+	Folder  string `json:"folder"`
+	// Shared says more than one session has this name: mail to the name alone reaches none of
+	// them; each is reached by its address.
 	Shared bool `json:"shared,omitempty"`
+	// Clash says more than one session has this address too (one name twice in one workspace):
+	// none of them is told until one is renamed.
+	Clash bool `json:"clash,omitempty"`
 }
 
-// Names reads every relay's List on this computer that is fresh, sorted by name.
+// Names reads every relay's List on this computer that is fresh, sorted by workspace, then name.
 func Names(root string, now time.Time) []Named {
-	files, _ := filepath.Glob(filepath.Join(root, List+"*"))
 	var names []Named
-	count := map[string]int{}
-	for _, file := range files {
-		if strings.HasSuffix(file, ".tmp") {
-			continue
-		}
-		info, err := os.Stat(file)
-		if err != nil || now.Sub(info.ModTime()) >= MarkerFresh {
-			continue
-		}
-		data, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			fields := strings.Split(line, "\t")
-			if len(fields) != 3 || !validSession(fields[0]) {
-				continue
-			}
-			names = append(names, Named{Name: fields[0], Kind: fields[1], Folder: fields[2]})
-			count[strings.ToLower(fields[0])]++
-		}
+	byName := map[string]int{}
+	byAddress := map[string]int{}
+	for _, session := range readLists(root, now) {
+		named := session.Named
+		named.Address = Address(named.Workspace, named.Name)
+		names = append(names, named)
+		byName[strings.ToLower(named.Name)]++
+		byAddress[strings.ToLower(named.Address)]++
 	}
 	for i := range names {
-		names[i].Shared = count[strings.ToLower(names[i].Name)] > 1
+		names[i].Shared = byName[strings.ToLower(names[i].Name)] > 1
+		names[i].Clash = byAddress[strings.ToLower(names[i].Address)] > 1
 	}
-	sort.SliceStable(names, func(i, j int) bool { return strings.ToLower(names[i].Name) < strings.ToLower(names[j].Name) })
+	sort.SliceStable(names, func(i, j int) bool {
+		a, b := strings.ToLower(names[i].Workspace), strings.ToLower(names[j].Workspace)
+		if a != b {
+			return a < b
+		}
+		return strings.ToLower(names[i].Name) < strings.ToLower(names[j].Name)
+	})
 	return names
 }
 
@@ -531,7 +595,7 @@ func (w *Waker) inboxes() map[string]string {
 	found := map[string]string{}
 	for _, entry := range entries {
 		session := entry.Name()
-		if !entry.IsDir() || session == "bin" || !validSession(session) {
+		if !entry.IsDir() || session == "bin" || !validFolder(session) {
 			continue
 		}
 		files, err := os.ReadDir(filepath.Join(w.opts.Root, session, "inbox"))
@@ -553,13 +617,21 @@ func (w *Waker) inboxes() map[string]string {
 	return found
 }
 
-// match finds the one session with this name: the one the phone shows, or one of its others. None,
-// or more than one, and nobody is told: the mail must not reach the wrong session.
-func match(agents []Agent, session string) (Agent, bool) {
+// match finds the one session a mail folder is for: by its address, the session of that name in
+// that workspace, or by a bare name, the session with the name, as the phone shows it or as one of
+// its others. None, or more than one, and nobody is told: the mail must not reach the wrong session.
+func match(agents []Agent, folder string) (Agent, bool) {
+	workspace, name, ok := FolderAddress(folder)
+	if !ok {
+		return Agent{}, false
+	}
 	var hit Agent
 	count := 0
 	for _, agent := range agents {
-		if answersTo(agent, session) {
+		if workspace != "" && !strings.EqualFold(agent.Workspace, workspace) {
+			continue
+		}
+		if answersTo(agent, name) {
 			hit = agent
 			count++
 		}
@@ -622,7 +694,8 @@ var composers = map[string]*regexp.Regexp{
 }
 
 // sender reads the from line of a message's header, or "" when it is missing or not a plain
-// session name, since the name is typed into another session.
+// address (<workspace>/<name>, or a name, with @<machine> from another computer), since it is
+// typed into another session.
 func sender(path string) string {
 	file, err := os.Open(path)
 	if err != nil {
@@ -643,7 +716,7 @@ func sender(path string) string {
 	return ""
 }
 
-var sessionAndMachine = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?:@[a-z0-9][a-z0-9-]{0,62})?$`)
+var sessionAndMachine = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?:@[a-z0-9][a-z0-9-]{0,62})?$`)
 
 // validSession follows agent-mail's own rule for a session name.
 func validSession(name string) bool {

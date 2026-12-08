@@ -580,9 +580,10 @@ func TestTheListNamesEverySessionARelayCanTell(t *testing.T) {
 	}
 	names := Names(h.root, time.Now())
 	want := []Named{
-		{Name: "mn-cli", Kind: "claude", Folder: "mn-cli", Shared: true},
-		{Name: "Mn-Cli", Kind: "codex", Folder: "other place", Shared: true},
-		{Name: "whistle-app-agy", Kind: "agy", Folder: "whistle"},
+		// Their relays name no workspace, so a name is all of an address, and two of it clash.
+		{Name: "mn-cli", Address: "mn-cli", Kind: "claude", Folder: "mn-cli", Shared: true, Clash: true},
+		{Name: "Mn-Cli", Address: "Mn-Cli", Kind: "codex", Folder: "other place", Shared: true, Clash: true},
+		{Name: "whistle-app-agy", Address: "whistle-app-agy", Kind: "agy", Folder: "whistle"},
 	}
 	if len(names) != len(want) {
 		t.Fatalf("names = %+v, want %+v", names, want)

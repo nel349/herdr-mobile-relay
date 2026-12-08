@@ -5,6 +5,14 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.15] - 2026-12-07
+
+### Added
+
+- agent-mail addresses: each session has an address, `<workspace>/<name>`, where the workspace is the Herdr session it runs in (`midnightDev/tech-mod-1`). Mail for an address waits in `~/.agent-mail/<workspace>--<name>/`, and the relay tells the session of that name in that Herdr session, so two sessions with one name in two Herdr sessions each get their mail; a name alone still reaches the one session that has it. The relay tells a session with its address, which reads the mail of both.
+- The session list (`~/.agent-mail/.sessions-<instance>` and `GET /mail/names`) gives each session's workspace and address, and marks an address two sessions share. Lists stay readable by older relays and scripts: each workspace starts with a `# workspace <name>` line, which they skip.
+- `POST /mail` takes an address as `to`, and `<address>@<machine>` as `from`.
+
 ## [0.25.8-rc.14] - 2026-12-06
 
 ### Added

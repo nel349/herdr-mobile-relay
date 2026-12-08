@@ -197,7 +197,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusCreated, "delivered to "+msg.To)
 		return
 	}
-	told := h.told(r.Context(), msg.To)
+	told := h.told(r.Context(), mailwake.Folder(msg.To))
 	if !told {
 		h.opts.Logger.Info("agent-mail delivered to a session no relay here tells; the sender is told so", "to", msg.To)
 	}
@@ -269,7 +269,7 @@ func deliveredSays(to string, told bool) string {
 	if told {
 		return "delivered to " + to + "; it is told as soon as it waits at an empty prompt"
 	}
-	return "delivered to " + to + ", but no single session on this computer has that name (none has it, or more than one does; it is the name a tab shows in Herdr and the Whistle app), so none is told; it is read only if a session called " + to + " checks its mail"
+	return "delivered to " + to + ", but no single session on this computer has that address (none has it, or more than one does: a name is the one a tab shows in Herdr and the Whistle app, and an address is <workspace>/<name>, the workspace being the Herdr session it runs in), so none is told; it is read only if a session called " + to + " checks its mail"
 }
 
 func (h *Handler) ownerLogin(refresh bool) (string, error) {
@@ -307,26 +307,40 @@ func (h *Handler) allow() bool {
 	return true
 }
 
-// normalize writes the names as agent-mail does: a tab's words joined by dashes, so mail sent to
-// "mn cli" reaches the session in the tab "mn cli", whose mail name is mn-cli.
+// normalize writes the addresses as agent-mail does: a tab's words joined by dashes, so mail sent
+// to "mn cli" reaches the session in the tab "mn cli", whose mail name is mn-cli, and mail sent to
+// "midnightDev/mn cli" the one of that name in the workspace midnightDev.
 func (m *Message) normalize() {
-	if name := mailwake.MailName(m.To); name != "" {
-		m.To = name
-	}
+	m.To = normalAddress(m.To)
 	if from, machine, remote := strings.Cut(m.From, "@"); remote {
-		if name := mailwake.MailName(from); name != "" {
-			m.From = name + "@" + machine
-		}
+		m.From = normalAddress(from) + "@" + machine
 	}
 }
 
+// normalAddress writes each part of an address as its mail name, or leaves it as it is when a part
+// can be none, for check to refuse.
+func normalAddress(address string) string {
+	workspace, name, qualified := strings.Cut(address, "/")
+	if !qualified {
+		if mail := mailwake.MailName(address); mail != "" {
+			return mail
+		}
+		return address
+	}
+	ws, n := mailwake.MailName(workspace), mailwake.MailName(name)
+	if ws == "" || n == "" {
+		return address
+	}
+	return ws + "/" + n
+}
+
 func (m Message) check() string {
-	if !validSession(m.To) {
-		return "to must be a session name: up to 64 characters, without /, \\, .., @, -- or control characters, not starting with . or -"
+	if !validAddress(m.To) {
+		return "to must be a session's address, <workspace>/<name>, or its name: each up to 64 characters, without /, \\, .., @, -- or control characters, not starting with . or -"
 	}
 	from, machine, remote := strings.Cut(m.From, "@")
-	if !validSession(from) || remote && !machineName.MatchString(machine) {
-		return "from must be <session>@<machine>, the sender's session and its Tailscale name"
+	if !validAddress(from) || remote && !machineName.MatchString(machine) {
+		return "from must be <address>@<machine>, the sender's session and its Tailscale name"
 	}
 	if !remote {
 		return "from must name the sending machine: <session>@<machine>"
@@ -340,20 +354,26 @@ func (m Message) check() string {
 	return ""
 }
 
-// validSession answers whether name is a mail name as it is: what MailName makes of it is itself.
-// One rule for the relay and the scripts, so no folder is made that no session is told about.
-func validSession(name string) bool {
-	return name != "" && mailwake.MailName(name) == name
+// validAddress answers whether address is a session's address, or its name, as it is: each part a
+// mail name as MailName makes it. One rule for the relay and the scripts, so no folder is made that
+// no session is told about.
+func validAddress(address string) bool {
+	_, _, ok := mailwake.ParseAddress(address)
+	return ok
 }
 
 // deliver writes the message into the session's inbox: a private folder and file, written to a
 // temporary name and renamed, so a watching session never reads half a message.
 func (h *Handler) deliver(msg Message, sender string) (string, error) {
-	inbox := filepath.Join(h.opts.Root, msg.To, "inbox")
+	folder := mailwake.Folder(msg.To)
+	if folder == "" {
+		return "", errors.New("not an address: " + msg.To)
+	}
+	inbox := filepath.Join(h.opts.Root, folder, "inbox")
 	if err := os.MkdirAll(inbox, 0o700); err != nil {
 		return "", err
 	}
-	for _, dir := range []string{h.opts.Root, filepath.Join(h.opts.Root, msg.To), inbox} {
+	for _, dir := range []string{h.opts.Root, filepath.Join(h.opts.Root, folder), inbox} {
 		if err := os.Chmod(dir, 0o700); err != nil {
 			return "", err
 		}
@@ -363,7 +383,8 @@ func (h *Handler) deliver(msg Message, sender string) (string, error) {
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-%s-from-%s.md", now.Format("2006-01-02T150405Z"), hex.EncodeToString(suffix), msg.From)
+	// The sender's address as a file name holds no "/": its folder form.
+	name := fmt.Sprintf("%s-%s-from-%s.md", now.Format("2006-01-02T150405Z"), hex.EncodeToString(suffix), strings.ReplaceAll(msg.From, "/", mailwake.FolderSeparator))
 	content := fmt.Sprintf("---\nfrom: %s\nto: %s\nsubject: %s\nsent: %s\nreply-to: %s\nsender-account: %s (checked by Tailscale)\n---\n\n%s\n",
 		msg.From, msg.To, msg.Subject, now.Format(time.RFC3339), msg.From, sender, strings.TrimRight(msg.Body, "\n"))
 	tmp, err := os.CreateTemp(inbox, ".tmp-*")

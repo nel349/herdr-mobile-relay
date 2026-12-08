@@ -183,7 +183,13 @@ func TestNamesThatCouldLeaveTheInboxAreRefused(t *testing.T) {
 		// A name with spaces that cannot become a mail name: no session would ever be told of it.
 		"to dash then space":     {To: "-a b", From: "b@m", Subject: "s", Body: "hi"},
 		"to only spaces":         {To: "   ", From: "b@m", Subject: "s", Body: "hi"},
-		"from with a slash":      {To: "a", From: "b/c@m", Subject: "s", Body: "hi"},
+		"from with two slashes":  {To: "a", From: "a/b/c@m", Subject: "s", Body: "hi"},
+		"from, workspace hidden": {To: "a", From: ".w/c@m", Subject: "s", Body: "hi"},
+		"to with two slashes":    {To: "w/a/b", From: "b@m", Subject: "s", Body: "hi"},
+		"to, no workspace":       {To: "/a", From: "b@m", Subject: "s", Body: "hi"},
+		"to, no name":            {To: "w/", From: "b@m", Subject: "s", Body: "hi"},
+		"to, workspace with --":  {To: "w--x/a", From: "b@m", Subject: "s", Body: "hi"},
+		"to, workspace with @":   {To: "w@m/a", From: "b@m", Subject: "s", Body: "hi"},
 		"from with a dash first": {To: "a", From: "-b@m", Subject: "s", Body: "hi"},
 		"from without host":      {To: "a", From: "b", Subject: "s", Body: "hi"},
 		"from with bad host":     {To: "a", From: "b@M_X", Subject: "s", Body: "hi"},
@@ -296,7 +302,7 @@ func TestTheSenderHearsWhetherASessionIsTold(t *testing.T) {
 	}
 	rec = f.post(owner, message("nobody", "b@m", "s", "hello"))
 	body := said(rec)
-	if rec.Code != http.StatusCreated || body["told"] != false || !strings.Contains(body["message"].(string), "no single session on this computer has that name") {
+	if rec.Code != http.StatusCreated || body["told"] != false || !strings.Contains(body["message"].(string), "no single session on this computer has that address") {
 		t.Fatalf("mail to a name no session has should still be delivered, and the sender told: %d %v", rec.Code, body)
 	}
 	if len(f.inbox("nobody")) != 1 {
@@ -352,7 +358,7 @@ func TestTheOwnersOtherComputersReadTheNamesHere(t *testing.T) {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	got, _ := json.Marshal(body["names"])
-	if want := `[{"folder":"mn-cli","kind":"claude","name":"mn-cli"},{"folder":"whistle","kind":"claude","name":"whistle-app"}]`; string(got) != want {
+	if want := `[{"address":"mn-cli","folder":"mn-cli","kind":"claude","name":"mn-cli"},{"address":"whistle-app","folder":"whistle","kind":"claude","name":"whistle-app"}]`; string(got) != want {
 		t.Fatalf("names = %s, want %s", got, want)
 	}
 
@@ -386,5 +392,53 @@ func TestTheOwnersOtherComputersReadTheNamesHere(t *testing.T) {
 	}
 	if rec, _ := f.names(owner); rec.Code != http.StatusForbidden {
 		t.Fatalf("agent-mail off: %d, want 403", rec.Code)
+	}
+}
+
+// Mail to an address from another computer waits in that address's folder, from a sender who
+// gives its own address, and the sender hears whether the session there is told.
+func TestMailToAnAddressReachesItsFolder(t *testing.T) {
+	f := newFixture(t)
+	marked := map[string]bool{"midnightDev--tech-mod-1": true}
+	f.handler.opts.Wakes = func(folder string) bool { return marked[folder] }
+	rec := f.post(owner, message("midnightDev/tech mod 1", "default/whistle app@mcbook-old", "hi", "hello"))
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusCreated || body["told"] != true || body["message"] != "delivered to midnightDev/tech-mod-1; it is told as soon as it waits at an empty prompt" {
+		t.Fatalf("%d %v", rec.Code, body)
+	}
+	files := f.inbox("midnightDev--tech-mod-1")
+	if len(files) != 1 || !strings.HasSuffix(files[0], "-from-default--whistle-app@mcbook-old.md") {
+		t.Fatalf("inbox = %v", files)
+	}
+	data, err := os.ReadFile(filepath.Join(f.root, "midnightDev--tech-mod-1", "inbox", files[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"from: default/whistle-app@mcbook-old\n", "to: midnightDev/tech-mod-1\n", "reply-to: default/whistle-app@mcbook-old\n"} {
+		if !strings.Contains(string(data), line) {
+			t.Fatalf("message lacks %q:\n%s", line, data)
+		}
+	}
+	entries, _ := os.ReadDir(f.root)
+	if len(entries) != 2 {
+		t.Fatalf("written: %v, want bin and the address's folder only", entries)
+	}
+}
+
+// The names say each session's workspace and address.
+func TestTheNamesHereSayEachSessionsAddress(t *testing.T) {
+	f := newFixture(t)
+	list := filepath.Join(f.root, ".sessions-main")
+	if err := os.WriteFile(list, []byte("# herdr /h.sock\n# workspace midnightDev\ntech-mod-1\tclaude\ttech\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(list, f.now, f.now); err != nil {
+		t.Fatal(err)
+	}
+	_, body := f.names(owner)
+	got, _ := json.Marshal(body["names"])
+	if want := `[{"address":"midnightDev/tech-mod-1","folder":"tech","kind":"claude","name":"tech-mod-1","workspace":"midnightDev"}]`; string(got) != want {
+		t.Fatalf("names = %s, want %s", got, want)
 	}
 }
