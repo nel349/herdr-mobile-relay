@@ -31,10 +31,10 @@ var annexBStart = []byte{0x00, 0x00, 0x00, 0x01}
 // AnnexBParser splits a continuous Annex-B H.264 byte stream into complete Access Units
 // (SPS+PPS+IDR for keyframes, or single slice NAL for delta frames).
 type AnnexBParser struct {
-	buf     []byte
-	sps     []byte
-	pps     []byte
-	pending []byte
+	buf           []byte
+	sps           []byte
+	pps           []byte
+	pending       []byte
 	pendingHasVCL bool
 	pendingKey    bool
 }
