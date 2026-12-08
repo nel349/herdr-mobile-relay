@@ -240,6 +240,8 @@ func (l *natLab) startRelay(bins natBinaries, relayPort, gatewayPort int) {
 		"FAKE_HERDR_SCENARIO="+bins.scenario,
 		"FAKE_HERDR_OPERATIONS="+filepath.Join(dir, "operations.jsonl"),
 		"XDG_CONFIG_HOME="+filepath.Join(dir, "config"),
+		// Mail of its own: a relay takes agent-mail picks from its mail folder.
+		"AGENT_MAIL_HOME="+filepath.Join(dir, "agent-mail"),
 		"XDG_CACHE_HOME="+filepath.Join(dir, "cache"),
 		"XDG_DATA_HOME="+filepath.Join(dir, "data"),
 		"HERDR_SOCKET_PATH="+filepath.Join(dir, "herdr.sock"),

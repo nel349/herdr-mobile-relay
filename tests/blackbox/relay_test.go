@@ -94,6 +94,8 @@ func setupEnvWithScenario(t *testing.T, scenario string) *TestEnv {
 		fmt.Sprintf("FAKE_HERDR_SCENARIO=%s", scenarioPath),
 		fmt.Sprintf("FAKE_HERDR_OPERATIONS=%s", env.operationsLog),
 		fmt.Sprintf("XDG_CONFIG_HOME=%s", filepath.Join(tmpDir, "config")),
+		// Mail of its own: a relay takes agent-mail picks from its mail folder.
+		fmt.Sprintf("AGENT_MAIL_HOME=%s", filepath.Join(tmpDir, "agent-mail")),
 		fmt.Sprintf("XDG_CACHE_HOME=%s", filepath.Join(tmpDir, "cache")),
 		fmt.Sprintf("XDG_DATA_HOME=%s", filepath.Join(tmpDir, "data")),
 		fmt.Sprintf("HERDR_SOCKET_PATH=%s", env.socketPath),
