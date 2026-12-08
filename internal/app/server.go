@@ -41,6 +41,7 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/herdrstart"
 	"github.com/0cv/herdr-mobile-relay/internal/hermesprofiles"
 	"github.com/0cv/herdr-mobile-relay/internal/history"
+	"github.com/0cv/herdr-mobile-relay/internal/mailpick"
 	"github.com/0cv/herdr-mobile-relay/internal/mailwake"
 	"github.com/0cv/herdr-mobile-relay/internal/noecho"
 	"github.com/0cv/herdr-mobile-relay/internal/panesize"
@@ -118,6 +119,7 @@ type Server struct {
 	auditLog       *audit.Logger
 	pushM          *push.Manager
 	apnsM          *push.APNSManager
+	mailPicker     *mailpick.Picker // agent-mail waiting for the owner to pick its session
 	transitionPush interface {
 		Send(context.Context, []byte)
 	}
@@ -774,6 +776,7 @@ func (s *Server) Run(ctx context.Context) error {
 	} else {
 		s.apnsM = apnsMgr
 	}
+	s.mailPicker = s.newMailPicker()
 
 	s.state.SetOnTransition(func(paneID, agent, project, status string, revision int64) {
 		transitionAt := time.Now().UnixMilli()
@@ -938,6 +941,8 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			s.stopConversationFeed(client.ID(), inbound.SubscriptionID)
 			s.sendCommandResult(client, inbound.RequestID, action, true, "completed", "", inbound.PaneID, nil)
+		case "mail_pick":
+			s.handleMailPick(client, inbound, msg)
 		case "device_list":
 			identity, authenticated := client.Identity()
 			if s.deviceAuth == nil || !authenticated {
@@ -1633,6 +1638,7 @@ func (s *Server) Run(ctx context.Context) error {
 	startBackground(func() { s.pruneUploads(ctx) })
 	startBackground(func() { s.writeSupportLoop(ctx) })
 	startBackground(func() { s.mailWaker().Run(ctx) })
+	startBackground(func() { s.mailPicker.Run(ctx) })
 	startBackground(func() { s.promptWatchLoop(ctx) })
 	startBackground(func() { s.watchJobStates(ctx) })
 	startBackground(func() { s.updateCheckLoop(ctx) })
@@ -1801,6 +1807,9 @@ func (s *Server) effectiveCapabilitiesFor(herdrStatus herdr.ServerStatus) []stri
 	}
 	if s.apnsM != nil {
 		capabilities = append(capabilities, "apns_push")
+	}
+	if s.mailPicker != nil {
+		capabilities = append(capabilities, MailPickCapability)
 	}
 	capabilities = append(capabilities, "agent_start_model", "agent_start_fork", "agent_start_approval_mode")
 	if s.simM != nil && s.simM.Available() {
@@ -3219,6 +3228,9 @@ func (s *Server) sendConnectionSnapshot(client *transport.ClientConn) {
 		"type":       "activity_history",
 		"activities": s.recentActivities(500),
 	})
+	if s.mailPicker != nil {
+		s.hub.Send(client, mailPicksMessage(s.mailPicker.Waiting()))
+	}
 	s.hub.Send(client, inventoryStatusMessage(inventory))
 }
 

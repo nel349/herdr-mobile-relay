@@ -5,6 +5,13 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.8-rc.16] - 2026-12-07
+
+### Added
+
+- agent-mail picks on the phone: when an agent sends to an address that fits no session, or more than one, agent-mail's send leaves the message in `~/.agent-mail/.picks/` instead of failing, and the relay shows it on the phone (`mail_picks`, capability `mail_pick`) with a notification. The owner picks the session there (`mail_pick` with the address as `choice`, or `kind: cancel`), and the relay delivers it: into the inbox on this computer, or to another computer's relay over the tailnet. Not picked within 30 minutes, nothing is sent. Either way the sending session gets a mail from `whistle/picker` saying what became of its message.
+- The relay keeps `~/.agent-mail/.picks/.ready-<instance>` fresh while it takes picks, so send hands over only when one does; of two relays, one claims each request.
+
 ## [0.25.8-rc.15] - 2026-12-07
 
 ### Added

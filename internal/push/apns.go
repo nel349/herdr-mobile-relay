@@ -36,6 +36,9 @@ type APNSTransitionEvent struct {
 	SessionName string
 	Hostname    string
 	Kind        string // "approval", "question", "finished"
+	// Title and Body, when set, are said instead of the words for Kind (an agent-mail pick).
+	Title string
+	Body  string
 }
 
 type apnsGatewayPayload struct {
@@ -282,6 +285,16 @@ func (m *APNSManager) deliverOne(ctx context.Context, endpoint string, reg APNSR
 }
 
 func buildAPNSAlertCopy(event APNSTransitionEvent, showSessionName bool) (title, body string) {
+	if strings.TrimSpace(event.Title) != "" {
+		title, body = strings.TrimSpace(event.Title), strings.TrimSpace(event.Body)
+		if !showSessionName && strings.TrimSpace(event.SessionName) != "" {
+			title = strings.ReplaceAll(title, strings.TrimSpace(event.SessionName), "A session")
+		}
+		if host := strings.TrimSpace(event.Hostname); host != "" && body != "" {
+			body = strings.TrimSuffix(body, ".") + " on " + host + "."
+		}
+		return title, body
+	}
 	label := "A session"
 	if showSessionName && strings.TrimSpace(event.SessionName) != "" {
 		label = strings.TrimSpace(event.SessionName)
